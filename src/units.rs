@@ -488,6 +488,16 @@ fn prepare_mir(mods: &[hir::Module], roots: &predict::Roots, opts: predict::Opts
     super::assume::insert(&mut funcs);
     // opt seal: the program's patches of built-ins in plain sight (src/predict_seal.rs), for the solve and main
     predict::seal::set_table(if opts.seal { &funcs[..] } else { &[] }, mods);
+    // Rewrite direct uses, leaving other entries and all argument evaluation intact.
+    if opts.inline && opts.calls && opts.unbox && !opts.check && super::assume::mode() == super::assume::M::Off
+        && !predict::pspec::count()
+        && !super::fncount::on() && !super::acccount::on() && !super::esccount::on()
+        && !super::acccount::guard_on() && !super::acccount::origin_on()
+        && std::env::var_os("TSN_V2_ACC_CEIL").is_none() && !super::lir_opt::stacks_full()
+        && !std::env::var("TSN_V2_RECURRENCE").is_ok_and(|v| v == "0")
+    {
+        super::mir_recurrence::run(&mut funcs, &resolved);
+    }
     // Rewrite before the first solve. The new allocation sites and their joins must be
     // visible to prediction. Borrow checks and prototype patch discovery
     // above need the original literal (e.g. Object.assign on a prototype).

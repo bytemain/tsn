@@ -53,6 +53,7 @@ pub mod mir_escape;
 pub mod mir_temps;
 pub mod mir_modssa;
 mod mir_pea;
+mod mir_recurrence;
 pub mod mir_yieldstar;
 pub mod modeval;
 mod module_components;
