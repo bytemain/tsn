@@ -5964,7 +5964,8 @@ fn finish(g: &G, opts: Opts, dry_runs: &[(u32, Vec<u8>, Vec<AV>, bool)]) -> Pred
         }
         _ => {}
     }
-    let func_pred = |fi: u32, avs: &[AV], sig: Sig, generic: bool| func_pred(g, fi, avs, sig, &sigs, &names, &co, opts, generic);
+    let clean_prototypes = opts.alloc && opts.proofs && clean_index_prototypes(g);
+    let func_pred = |fi: u32, avs: &[AV], sig: Sig, generic: bool| func_pred(g, fi, avs, sig, &sigs, &names, &co, opts, generic, clean_prototypes);
     contract::prewarm(g);
     // (a contract whose failed check runs the generic body: that body's predictions too, `FuncPred::ctr_generic`, predict_rcon.rs)
     let two = contract::mode() == 1 && contract::on_fail_generic();
@@ -6173,9 +6174,40 @@ fn arr_elem_call(g: &G, o: &AV, k: &AV) -> bool {
     !o.top && o.prim == 0 && !o.objs.is_empty() && k.only_num() && o.objs.iter().all(|&s| matches!(g.sites[s as usize], SiteKind::Arr))
 }
 
+/// A hole can read an inherited object with a different layout. Even a clean
+/// array can contain such a value copied from a second array, so check the
+/// whole solve before using an indexed load to establish an instance proof.
+fn clean_index_prototypes(g: &G) -> bool {
+    let intact = |k| g.nid.get(&NK::Inh(k)).is_none_or(|&n| g.nodes[n as usize].is_empty());
+    // The seal table can permit replacement of the array methods that feed
+    // element facts (e.g. push), even without an indexed prototype write.
+    g.opts.seal && g.seal_keys.proto.is_empty() && intact(INH_NUM) && intact(INH_ALL) && intact(INH_ACC)
+        && g.funcs.iter().enumerate().all(|(fi, f)| f.blocks.iter().flat_map(|b| &b.insts).all(|i| match &i.op {
+            Op::SetProp(_, k, _) => k != "__proto__",
+            Op::CallMethod(_, k, ..) => k != "setPrototypeOf",
+            // A computed assignment to an array may invoke the __proto__ setter.
+            Op::SetElem(o, k, _) => {
+                let a = &g.vals[fi][*o as usize];
+                let key = &g.vals[fi][*k as usize];
+                (key.only_num() && !key.ext) || !a.objs.iter().any(|&s| matches!(g.sites[s as usize], SiteKind::Arr))
+            }
+            _ => true,
+        }))
+}
+
+/// A successful generic field read excludes undefined, but does not check the
+/// receiver's layout. Only start a proof at a direct numeric load from known
+/// array literals with their original prototypes.
+fn clean_instance_index(g: &G, fi: u32, avs: &[AV], v: ValId) -> bool {
+    let Some(Op::GetElem(o, k)) = g.def_inst(fi, v).map(|i| &i.op) else { return false };
+    let (a, key) = (&avs[*o as usize], &avs[*k as usize]);
+    !a.ext && !key.ext && arr_elem_call(g, a, key)
+        && a.objs.iter().all(|&s| g.lit_arr[s as usize] && !g.esc[s as usize] && !g.unsealed[s as usize] && !g.integ.contains(&s))
+}
+
 /// `generic`: without the function's `this` contract (a constructor's inline capacity stays)
 #[allow(clippy::too_many_arguments)]
-fn func_pred(g: &G, fi: u32, avs: &[AV], sig: Sig, sigs: &[Sig], names: &FxHashMap<&str, u32>, co: &FxHashMap<(u32, ValId), u32>, opts: Opts, generic: bool) -> (FuncPred, Stats) {
+fn func_pred(g: &G, fi: u32, avs: &[AV], sig: Sig, sigs: &[Sig], names: &FxHashMap<&str, u32>, co: &FxHashMap<(u32, ValId), u32>, opts: Opts, generic: bool, clean_prototypes: bool) -> (FuncPred, Stats) {
     g.pin_natives(fi);
     let f = &g.funcs[fi as usize];
     let mut st = Stats::default();
@@ -6403,7 +6435,7 @@ fn func_pred(g: &G, fi: u32, avs: &[AV], sig: Sig, sigs: &[Sig], names: &FxHashM
                 return class::inst_slot(g, fi, a, k, write);
             }
             let &[site] = a.objs.as_slice() else { return None };
-            if a.top || a.ext || is_gen(f) || !g.cls.inst.contains(&site) {
+            if !clean_prototypes || a.top || a.ext || is_gen(f) || !g.cls.inst.contains(&site) {
                 return None;
             }
             let (ct, slot, true) = class::inst_slot(g, fi, &AV::site(site), k, write)? else { return None };
@@ -6413,6 +6445,7 @@ fn func_pred(g: &G, fi: u32, avs: &[AV], sig: Sig, sigs: &[Sig], names: &FxHashM
             // Block dominance alone cannot exclude an exceptional edge bypassing the read.
             if write || !matches!(i.exc, mir::Exc::Ret)
                 || *has_handler.get_or_init(|| b.insts.iter().any(|j| matches!(j.exc, mir::Exc::To(..))))
+                || !clean_instance_index(g, fi, avs, o)
             {
                 return None;
             }
