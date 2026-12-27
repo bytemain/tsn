@@ -736,8 +736,13 @@ fn func(o0: &mut String, f: &LFunc, strs: &Strings) {
 /// In tree recursion, at least half the calls are leaves if each internal
 /// node makes two or more recursive calls. Favor the cheap return so the
 /// C compiler can delay saving registers until the other arm.
-fn recursive_base(id: DeclId, yes: &LBlock, no: &LBlock) -> Option<bool> {
+fn recursive_base(id: DeclId, ptys: &[LTy], rty: LTy, yes: &LBlock, no: &LBlock) -> Option<bool> {
     use super::lir_opt::OOp;
+    // Register saves depend on the calling convention. The hint can slow down
+    // the same recurrence with a floating-point argument.
+    if ptys != [LTy::I32] || rty != LTy::F64 {
+        return None;
+    }
     if !matches!(yes.term, LTerm::Return(_)) || !matches!(no.term, LTerm::Return(_)) {
         return None;
     }
@@ -937,15 +942,15 @@ fn func_text(o: &mut String, f: &LFunc, strs: &Strings) {
             LTerm::Branch(c, t, ta, e, ea) => {
                 // AGO `@likely` / `@unlikely` at the condition's line (src/heat.rs)
                 let likely = b.insts.iter().rev().filter(|i| i.src != u32::MAX).find_map(|i| super::heat::likely_at(f.id, i.src));
-                let cond = match likely.or_else(|| {
-                    if bi != 0 || !fast || f.is_init || !super::heat::on("expect") {
-                        return None;
-                    }
-                    recursive_base(f.id, &f.blocks[*t as usize], &f.blocks[*e as usize])
-                        .filter(|_| !super::heat::has_inner(f.id))
-                }) {
-                    Some(l) => format!("__builtin_expect(!!({}), {})", fr.v(*c), l as u8),
-                    None => fr.v(*c).to_string(),
+                let cond = if let Some(l) = likely {
+                    format!("__builtin_expect(!!({}), {})", fr.v(*c), l as u8)
+                } else if bi == 0 && fast && !f.is_init && super::heat::on("expect")
+                    && let Some(l) = recursive_base(f.id, &f.ptys, f.rty, &f.blocks[*t as usize], &f.blocks[*e as usize])
+                    && !super::heat::has_inner(f.id)
+                {
+                    format!("TSN2_RECURSIVE_BASE({}, {})", fr.v(*c), l as u8)
+                } else {
+                    fr.v(*c).to_string()
                 };
                 let _ = writeln!(o, "  if ({cond}) {{ {}goto {}; }} else {{ {}goto {}; }}", copies(f, &fr, *t, ta), fl.lab(*t), copies(f, &fr, *e, ea), fl.lab(*e));
             }
@@ -1640,15 +1645,28 @@ mod recursive_base_tests {
     }
 
     #[test]
+    fn only_hints_the_integer_specialization() {
+        let id = DeclId(7);
+        let call = || LOp::CallDirect(id, vec![0]);
+        let leaf = arm(vec![LOp::ConstF64(0.0)]);
+        let branch = arm(vec![call(), call()]);
+        let hint = |ptys: &[LTy], rty| recursive_base(id, ptys, rty, &leaf, &branch);
+        assert_eq!(hint(&[LTy::I32], LTy::F64), Some(true));
+        assert_eq!(hint(&[LTy::F64], LTy::F64), None);
+        assert_eq!(hint(&[LTy::I32, LTy::I32], LTy::F64), None);
+        assert_eq!(hint(&[LTy::I32], LTy::V), None);
+    }
+
+    #[test]
     fn direct_recursive_calls_on_either_side() {
         let id = DeclId(7);
         let call = || LOp::Opt(OOp::Call { d: id, env: None, this: None, args: vec![0] });
         let leaf = arm(vec![LOp::Opt(OOp::Conv(LTy::I32, LTy::F64, 0))]);
         let branch = arm(vec![call(), call(), LOp::F64Bin(BinOp::Add, 1, 2)]);
-        assert_eq!(recursive_base(id, &leaf, &branch), Some(true));
-        assert_eq!(recursive_base(id, &branch, &leaf), Some(false));
-        assert_eq!(recursive_base(id, &arm(vec![]), &branch), Some(true));
-        assert_eq!(recursive_base(id, &branch, &branch), None);
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &leaf, &branch), Some(true));
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &branch, &leaf), Some(false));
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &arm(vec![]), &branch), Some(true));
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &branch, &branch), None);
     }
 
     #[test]
@@ -1656,14 +1674,14 @@ mod recursive_base_tests {
         let id = DeclId(7);
         let call = |d| LOp::CallDirect(d, vec![0]);
         let leaf = arm(vec![LOp::ConstF64(0.0)]);
-        assert_eq!(recursive_base(id, &leaf, &arm(vec![call(id)])), None);
-        assert_eq!(recursive_base(id, &leaf, &arm(vec![call(id), call(DeclId(8))])), None);
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &leaf, &arm(vec![call(id)])), None);
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &leaf, &arm(vec![call(id), call(DeclId(8))])), None);
         let mut branch = arm(vec![call(id), call(id)]);
-        assert_eq!(recursive_base(id, &leaf, &branch), Some(true));
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &leaf, &branch), Some(true));
         branch.insts[0].exc = LExc::To(3, vec![]);
-        assert_eq!(recursive_base(id, &leaf, &branch), None);
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &leaf, &branch), None);
         branch.insts[0].exc = LExc::None;
         branch.term = LTerm::Jump(3, vec![]);
-        assert_eq!(recursive_base(id, &leaf, &branch), None);
+        assert_eq!(recursive_base(id, &[LTy::I32], LTy::F64, &leaf, &branch), None);
     }
 }

@@ -11,6 +11,14 @@
 #include <math.h>
 #include <time.h>
 
+// Let Apple Clang delay register saves until after the base case. Test the
+// C target here so a cross-build makes the same choice as a native build.
+#if defined(__APPLE__) && defined(__clang__) && defined(__apple_build_version__) && defined(__aarch64__)
+#define TSN2_RECURSIVE_BASE(cond, expected) __builtin_expect(!!(cond), expected)
+#else
+#define TSN2_RECURSIVE_BASE(cond, expected) (cond)
+#endif
+
 // ---- values: NaN-boxing ----
 // A double is stored as its bits (NaNs canonicalized). Everything else lives above 0xFFF9 in the top 16 bits:
 //   0xFFF9: undefined / null / false / true      0xFFFA: BigInt (pointer to an immutable leaf, tsn2_big.h)
