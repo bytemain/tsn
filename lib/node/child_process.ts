@@ -75,7 +75,9 @@ function ioMode(v: unknown, i: number): number {
   }
   return notSupported(`child_process stdio entry ${typeof v === "string" ? JSON.stringify(v) : typeof v}`);
 }
-function stdioModes(stdio: unknown, sync: boolean): number[] {
+interface BorrowedWriter { stream: PipeWritable; fd: number }
+function stdioModes(stdio: unknown, writers?: BorrowedWriter[]): number[] {
+  const sync = writers === undefined;
   if (stdio === undefined || stdio === null) return [0, 0, 0];
   if (typeof stdio === "string") {
     if (stdio !== "pipe" && stdio !== "overlapped" && stdio !== "ignore" && stdio !== "inherit") throw invalidArgValue("stdio", stdio);
@@ -90,6 +92,13 @@ function stdioModes(stdio: unknown, sync: boolean): number[] {
         if (sync) throw codedError("ERR_IPC_SYNC_FORK", "IPC cannot be used with synchronous forks");
         if (m.includes(-1)) throw codedError("ERR_IPC_ONE_PIPE", "Child process can have only one IPC pipe");
         m.push(-1);
+      } else if (i >= 3 && writers && entry instanceof PipeWritable) {
+        // Extra descriptors keep the original nonblocking mode. Borrow only a
+        // write end here: readable streams also need a transfer of their watcher.
+        if (entry.destroyed || entry.__fd < 0) throw invalidArgValue("stdio", entry);
+        const fd = entry.__fd;
+        writers.push({ stream: entry, fd });
+        m.push(3 + fd);
       } else m.push(i >= 3 && entry == null ? 1 : ioMode(entry, i));
     }
     if (sync && m.some((x, i) => i >= 3 && x !== 1)) notSupported("child_process spawnSync stdio beyond fd 2");
@@ -155,7 +164,7 @@ function errnoError(errno: number, syscall: string, file: string, spawnargs: str
 
 function runSync(n: Normalized, options: Record<string, unknown>): Record<string, unknown> {
   checkOptions(options);
-  const modes = stdioModes(options.stdio, true);
+  const modes = stdioModes(options.stdio);
   const maxBuffer = options.maxBuffer === undefined || options.maxBuffer === null ? kMaxBuffer : Number(options.maxBuffer);
   const timeout = options.timeout === undefined || options.timeout === null || options.timeout === Infinity ? 0 : Number(options.timeout);
   const argv0 = typeof options.argv0 === "string" ? options.argv0 : n.file;
@@ -513,7 +522,8 @@ function spawnError(errno: number, file: string, spawnargs: string[]): Error {
 function startChild(n: Normalized, options: Record<string, unknown>): ChildProcess {
   checkOptions(options);
   if (options.argv0 !== undefined && options.argv0 !== null && typeof options.argv0 !== "string") throw invalidArgType("options.argv0", "string", options.argv0);
-  const modes = stdioModes(options.stdio, false);
+  const writers: BorrowedWriter[] = [];
+  const modes = stdioModes(options.stdio, writers);
   const ipc = modes.indexOf(-1);
   if (options.serialization !== undefined && options.serialization !== "json" && options.serialization !== "advanced")
     throw invalidArgValue("options.serialization", options.serialization);
@@ -525,6 +535,11 @@ function startChild(n: Normalized, options: Record<string, unknown>): ChildProce
   const cp = new ChildProcess();
   cp.spawnfile = n.file;
   cp.spawnargs = [typeof options.argv0 === "string" ? options.argv0 : n.file, ...n.args];
+  // Later stdio or environment getters can close a pipe and reuse its fd.
+  for (let i = 0; i < writers.length; i++) {
+    const { stream, fd } = writers[i];
+    if (stream.destroyed || stream.__fd !== fd) throw invalidArgValue("stdio", stream);
+  }
   const r = __tsn2_spawn(n.file, cp.spawnargs, env, typeof options.cwd === "string" ? options.cwd : "", modes, options.detached === true);
   // a child that could not be started (Node: an "error" event, then "close") has its pipes too, the other ends closed
   const failed = r.length === 1 ? -r[0] : 0;
