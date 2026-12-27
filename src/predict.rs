@@ -2141,6 +2141,12 @@ impl<'a> G<'a> {
                 SiteKind::Arr if k == "length" => {
                     self.mark_tup_dirty(s);
                 }
+                SiteKind::Arr if k == "__proto__" => {
+                    // Both indexed reads and methods can now reach arbitrary user code.
+                    self.mark_tup_dirty(s);
+                    self.escape(&AV::site(s));
+                    self.escape(v);
+                }
                 SiteKind::Arr | SiteKind::Closure(_) | SiteKind::Bound => {
                     if matches!(self.sites[s as usize], SiteKind::Arr) {
                         self.mark_tup_dirty(s);
@@ -2455,6 +2461,11 @@ impl<'a> G<'a> {
                 continue;
             }
             match self.sites[s as usize].clone() {
+                // A patched array method can store unrelated elements and return
+                // any value. Register dependencies here, before modeling its effects.
+                SiteKind::Arr if !self.read(NK::Inh(ki)).is_empty() || !self.read(NK::Inh(INH_ALL)).is_empty() => {
+                    r.join(&self.call_value(&AV::top(), args, &this));
+                }
                 SiteKind::Arr => {
                     let x = self.array_native(fi, dst, s, k, args);
                     r.join(&x);
@@ -6655,7 +6666,7 @@ fn func_pred(g: &G, fi: u32, avs: &[AV], sig: Sig, sigs: &[Sig], names: &FxHashM
                     insts.insert(i.dst, IPred::StrCharCode);
                 }
                 Op::CallMethod(o, k, args, _)
-                    if opts.calls && k == "push" && args.len() == 1 && {
+                    if opts.calls && k == "push" && args.len() == 1 && g.arr_direct_maybe(&avs[*o as usize], k).is_some() && {
                         let a = &avs[*o as usize];
                         let pk = g.key_ix.get("push").copied();
                         !a.top
