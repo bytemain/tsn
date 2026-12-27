@@ -26,6 +26,11 @@ fn compiler_id() -> &'static str {
 
 /// The on-disk cache directory: $TSN_V2_CACHE (no cache when unset or empty).
 fn cache_dir() -> Option<PathBuf> {
+    // Counters need fresh lowering or change emitted code (including fast
+    // loops and branch hints). Never read or populate ordinary units here.
+    if super::fncount::on() || super::acccount::on() || super::acccount::guard_on() || super::esccount::on() {
+        return None;
+    }
     std::env::var_os("TSN_V2_CACHE").filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
@@ -345,7 +350,7 @@ fn compile_fn(f: &mir::Func, p: &FuncPred, nothrow: &Nothrow, heat: u8) -> Resul
 fn unit(f: &mir::Func, p: &FuncPred, dir: Option<&PathBuf>, nothrow: &Nothrow, heat: u8) -> Result<(Unit, bool), String> {
     #[cfg(feature = "forge")]
     let dir = dir.filter(|_| !emit_c::forge::on());   // (--backend=forge lowers every function: no unit cache)
-    let Some(dir) = dir.filter(|_| !super::fncount::on()) else { return Ok((compile_fn(f, p, nothrow, heat)?, false)) };
+    let Some(dir) = dir else { return Ok((compile_fn(f, p, nothrow, heat)?, false)) };
     let key = unit_key(f, p, nothrow, heat);
     let path = dir.join(&key[..2]).join(&key);
     if let Some(u) = std::fs::read(&path).ok().and_then(|b| decode(&b)) {
