@@ -17,6 +17,10 @@
 
 An entry `.ts` file uses the nearest `tsconfig.json` up to the project root (`package.json`/`.git`), else defaults to `strict` / `esnext` / `nodenext` / `allowImportingTsExtensions` with automatic `node_modules/@types` discovery. When passing a `tsconfig.json` or directory directly (`tsn check .`), include `"types": ["node"]` if importing `node:*` modules. Colors are used only on a terminal (`NO_COLOR` is honored).
 
+## Native pi coding agent
+
+- Install the independent pi build without Node.js on Linux x64/arm64 or macOS arm64 with `curl -fsSL https://tsn.build/pi.sh | sh`. Existing pi users can set `PI_TSN_NAME=pi-tsn` on the shell to install alongside it. External JavaScript and TypeScript extensions are unsupported. Instructions and limitations at https://tsn.build/pi
+
 ## Diagnostics
 
 TypeScript and compiler errors are deduplicated, sorted by file/line/column, and capped by `--max-errors`.

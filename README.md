@@ -104,6 +104,8 @@ Recompute the medians from the [raw timings](bench/results/workloads-2026-12-14-
 - **Setup:** Unmodified `pi-mono` (`e9134c2f9`), `-O2` split build (`67.8 MB` stripped, `.text 48.0 MB`), median per-process metrics.
 - **Full 4-workload geomean:** **0.10× time / 0.31× peak RSS** vs Node, **0.22× time / 0.46× RSS** vs Bun, **0.26× time / 0.60× RSS** vs `bun build --compile` (`121.5 MB`), with **40/40** exact e2e output parity.
 
+[Install the current native build of pi](https://tsn.build/pi) on Linux or Apple silicon. This experimental distribution uses Forge and runs without Node.js. External JS/TS extensions are unsupported.
+
 ### 6. Unmodified npm CLIs & production agent daemon ([CLIs](bench/results/realworld-clis-2026-12-13.txt) · [Daemon](bench/results/realworld-daemon-2026-12-13.txt))
 
 <picture>

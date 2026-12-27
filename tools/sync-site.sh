@@ -3,6 +3,12 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$ROOT/site/assets"
+# pi.sh fetches the latest release itself. Only refresh these two files when
+# reviewing a change to the installer in a local typenoon/pi-tsn checkout.
+if [[ -n "${PI_TSN_DIR:-}" ]]; then
+  cp "$PI_TSN_DIR/install.sh" "$ROOT/site/pi.sh"
+  cp "$PI_TSN_DIR/LICENSE" "$ROOT/site/pi-tsn-LICENSE.txt"
+fi
 cp "$ROOT/install.sh" "$ROOT/site/install.sh"
 cp "$ROOT/docs/llms.txt" "$ROOT/site/llms.txt"
 cp "$ROOT/skills/tsn/SKILL.md" "$ROOT/site/SKILL.md"

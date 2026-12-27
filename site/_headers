@@ -2,6 +2,11 @@
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300
 
+/pi.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=300
+  X-Content-Type-Options: nosniff
+
 /llms.txt
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300
