@@ -122,7 +122,10 @@ TSN2_RTA(tsn2_array_isarray) TSN2_RTA(tsn2_array_of) TSN2_RTA(tsn2_arriter_new) 
 TSN2_RTA(tsn2_arrp_tolocale) TSN2_RTA(tsn2_arrsub_init) TSN2_RTA(tsn2_ascii8) TSN2_RTA(tsn2_ascii_run) TSN2_RTA(tsn2_assign_symbols)
 TSN2_RTA(tsn2_async_close_check) TSN2_RTA(tsn2_async_close_start) TSN2_RTA(tsn2_async_close_start_quiet) TSN2_RTA(tsn2_async_iter_done) TSN2_RTA(tsn2_async_iter_next)
 TSN2_RTA(tsn2_async_start) TSN2_RTA(tsn2_async_step) TSN2_RTA(tsn2_async_trace) TSN2_RTA(tsn2_at) TSN2_RTA(tsn2_attr_copy)
-TSN2_RTA(tsn2_avx2) TSN2_RTA(tsn2_avx2_init) TSN2_RTA(tsn2_await) TSN2_RTA(tsn2_b) TSN2_RTA(tsn2_b64v)
+TSN2_RTA(tsn2_avx2) TSN2_RTA(tsn2_avx2_init) TSN2_RTA(tsn2_await) TSN2_RTA(tsn2_b) TSN2_RTA(tsn2_b64_decode)
+#ifdef TSN2_X86
+TSN2_RTA(tsn2_b64_avx2)
+#endif
 TSN2_RTA(tsn2_bad_cb) TSN2_RTA(tsn2_bad_nan) TSN2_RTA(tsn2_band_v) TSN2_RTA(tsn2_band_v_o) TSN2_RTA(tsn2_big_add)
 TSN2_RTA(tsn2_big_add_u1) TSN2_RTA(tsn2_big_add_u2) TSN2_RTA(tsn2_big_add_u3) TSN2_RTA(tsn2_big_alloc) TSN2_RTA(tsn2_big_and)
 TSN2_RTA(tsn2_big_and_u1) TSN2_RTA(tsn2_big_and_u2) TSN2_RTA(tsn2_big_and_u3) TSN2_RTA(tsn2_big_bin) TSN2_RTA(tsn2_big_bin_s)

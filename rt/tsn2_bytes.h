@@ -959,7 +959,110 @@ TSN2_FNS int tsn2_enc_of(TsnV name) {
   return TSN2_ENC_UTF8;
 }
 static inline int tsn2_hexv(uint32_t c) { return c >= '0' && c <= '9' ? (int)c - '0' : c >= 'a' && c <= 'f' ? (int)c - 'a' + 10 : c >= 'A' && c <= 'F' ? (int)c - 'A' + 10 : -1; }
-static inline int tsn2_b64v(uint32_t c) { return c >= 'A' && c <= 'Z' ? (int)c - 'A' : c >= 'a' && c <= 'z' ? (int)c - 'a' + 26 : c >= '0' && c <= '9' ? (int)c - '0' + 52 : c == '+' || c == '-' ? 62 : c == '/' || c == '_' ? 63 : -1; }
+// Consume a prefix of whole 32-character Base64 blocks. A rejected block
+// stays untouched for the forgiving decoder, including any '=' or whitespace.
+#ifdef TSN2_X86
+#if TSN2_RT_UNIT
+TSN2_FN TSN2_AVX2 size_t tsn2_b64_avx2(const uint8_t *p, size_t n, uint8_t *out, size_t cap) {
+  // For high nibbles 2..7, bit (hi - 2) is set in bad[lo] iff the byte
+  // is outside both alphabets. Bit 6 rejects all remaining high nibbles.
+  const __m256i tag = _mm256_broadcastsi128_si256(_mm_setr_epi8(64,64,1,2,4,8,16,32,64,64,64,64,64,64,64,64));
+  const __m256i bad = _mm256_broadcastsi128_si256(_mm_setr_epi8(85,65,65,65,65,65,65,65,65,65,67,106,107,106,107,98));
+  const __m256i add = _mm256_broadcastsi128_si256(_mm_setr_epi8(0,0,0,4,-65,-65,-71,-71,0,0,0,0,0,0,0,0));
+  const __m256i punct = _mm256_broadcastsi128_si256(_mm_setr_epi8(0,0,0,0,0,0,0,0,0,0,0,62,0,62,0,63));
+  const __m256i pack = _mm256_broadcastsi128_si256(_mm_setr_epi8(2,1,0,6,5,4,10,9,8,14,13,12,-1,-1,-1,-1));
+  const __m256i mask = _mm256_set1_epi8(15);
+  size_t i = 0;
+  while (n - i >= 32 && cap >= 24) {
+    __m256i x = _mm256_loadu_si256((const __m256i *)(const void *)(p + i));
+    __m256i hi = _mm256_and_si256(_mm256_srli_epi16(x, 4), mask), lo = _mm256_and_si256(x, mask);
+    if (!_mm256_testz_si256(_mm256_shuffle_epi8(tag, hi), _mm256_shuffle_epi8(bad, lo))) break;
+    if (out) {
+      // Only +, - and / are below '0'. Both / and _ have low nibble 15.
+      __m256i special = _mm256_or_si256(_mm256_cmpgt_epi8(_mm256_set1_epi8('0'), x), _mm256_cmpeq_epi8(x, _mm256_set1_epi8('_')));
+      __m256i v = _mm256_blendv_epi8(_mm256_add_epi8(x, _mm256_shuffle_epi8(add, hi)), _mm256_shuffle_epi8(punct, lo), special);
+      // Combine pairs of sextets into 12 bits, then pairs of those into 24.
+      __m256i pairs = _mm256_maddubs_epi16(v, _mm256_set1_epi16(0x0140));
+      __m256i words = _mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00011000));
+      __m256i bytes = _mm256_permutevar8x32_epi32(_mm256_shuffle_epi8(words, pack), _mm256_setr_epi32(0,1,2,4,5,6,0,0));
+      _mm_storeu_si128((__m128i *)(void *)out, _mm256_castsi256_si128(bytes));
+      _mm_storel_epi64((__m128i *)(void *)(out + 16), _mm256_extracti128_si256(bytes, 1));
+      out += 24;
+    }
+    cap -= 24;
+    i += 32;
+  }
+  return i;
+}
+#else
+extern TSN2_AVX2 size_t tsn2_b64_avx2(const uint8_t *p, size_t n, uint8_t *out, size_t cap);
+#endif
+#endif
+// Flat S1 or S2. Both alphabets map to sextets, 254 stops, 255 skips.
+// Node reads the low byte of each UTF-16 unit, including surrogates.
+TSN2_FNS size_t tsn2_b64_decode(TsnStr2 *f, uint8_t *out, size_t cap) {
+  static const uint8_t map[256] = {
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,  62, 255,  62, 255,  63,
+     52,  53,  54,  55,  56,  57,  58,  59,  60,  61, 255, 255, 255, 254, 255, 255,
+    255,   0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  10,  11,  12,  13,  14,
+     15,  16,  17,  18,  19,  20,  21,  22,  23,  24,  25, 255, 255, 255, 255,  63,
+    255,  26,  27,  28,  29,  30,  31,  32,  33,  34,  35,  36,  37,  38,  39,  40,
+     41,  42,  43,  44,  45,  46,  47,  48,  49,  50,  51, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  };
+  uint32_t i = 0, n = f->len;
+  size_t o = 0;
+  while (i < n && o < cap) {
+#ifdef TSN2_X86
+    if (n - i >= 32 && cap - o >= 24 && f->kind == TSN2_S1 && tsn2_avx2()) {
+      uint32_t run = (uint32_t)tsn2_b64_avx2(tsn2_s1p(f) + i, n - i, out ? out + o : NULL, cap - o);
+      i += run;
+      o += (run / 4) * 3;
+    }
+#endif
+    // Up to the next non-alphabet character or the possibly padded tail.
+    while (n - i >= 8 && cap - o >= 3) {
+      uint32_t a = map[(uint8_t)tsn2_cu(f, i)];
+      uint32_t b = map[(uint8_t)tsn2_cu(f, i + 1)];
+      uint32_t c = map[(uint8_t)tsn2_cu(f, i + 2)];
+      uint32_t d = map[(uint8_t)tsn2_cu(f, i + 3)];
+      if ((a | b | c | d) >= 64) break;
+      if (out) {
+        out[o]     = (uint8_t)(a << 2 | b >> 4);
+        out[o + 1] = (uint8_t)(b << 4 | c >> 2);
+        out[o + 2] = (uint8_t)(c << 6 | d);
+      }
+      i += 4;
+      o += 3;
+    }
+    // Skip junk and resume bulk decoding at the next quartet boundary.
+    // A final incomplete quartet produces only its complete bytes.
+    uint32_t acc = 0, bits = 0;
+    while (i < n && o < cap) {
+      uint32_t v = map[(uint8_t)tsn2_cu(f, i++)];
+      if (v == 254) return o;
+      if (v == 255) continue;
+      acc = acc << 6 | v;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        if (out) out[o] = (uint8_t)(acc >> bits);
+        o++;
+        if (bits == 0) break;
+      }
+    }
+  }
+  return o;
+}
 // the UTF-8 bytes of one code point (lone surrogates are U+FFFD, like Node's Buffer.from(s, "utf8") and TextEncoder)
 static inline int tsn2_utf8_put(uint8_t *o, uint32_t cp) {
   if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD;
@@ -1012,20 +1115,8 @@ TSN2_FN size_t tsn2_encode(TsnStr2 *s0, int enc, uint8_t *out, size_t cap) {
     case TSN2_ENC_HEX:
       for (uint32_t i = 0; i + 1 < n && o < cap; i += 2) { int a = tsn2_hexv(tsn2_cu(f, i)), b = tsn2_hexv(tsn2_cu(f, i + 1)); if (a < 0 || b < 0) break; if (out) out[o] = (uint8_t)(a << 4 | b); o++; }
       return o;
-    case TSN2_ENC_BASE64: case TSN2_ENC_BASE64URL: {
-      // as forgiving as Node: both alphabets, characters outside them skipped, stops at the first =. A code unit above
-      // 0xFF counts as its low byte, as Node's decoder of two-byte strings reads it (U+0141 is 'A', a surrogate 0xD83D is
-      // '=': iconv-lite's base64 codec is handed any text)
-      uint32_t acc = 0; int bits = 0;
-      for (uint32_t i = 0; i < n; i++) {
-        uint32_t c = tsn2_cu(f, i) & 0xFF;
-        if (c == '=') break;
-        int v = tsn2_b64v(c); if (v < 0) continue;
-        acc = acc << 6 | (uint32_t)v; bits += 6;
-        if (bits >= 8) { bits -= 8; if (o >= cap) break; if (out) out[o] = (uint8_t)(acc >> bits); o++; }
-      }
-      return o;
-    }
+    case TSN2_ENC_BASE64: case TSN2_ENC_BASE64URL:
+      return tsn2_b64_decode(f, out, cap);
     case TSN2_ENC_LATIN1: case TSN2_ENC_ASCII:
       for (uint32_t i = 0; i < n && o < cap; i++, o++) if (out) out[o] = (uint8_t)tsn2_cu(f, i);
       return o;
