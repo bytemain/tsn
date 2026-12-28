@@ -3,6 +3,7 @@
 // judged by value. The asynchronous API (spawn, exec, execFile) runs on the event loop: rt/tsn2_fdio.h natives
 // (tsn2_io_watch / tsn2_child_watch) and the fd streams of internal/fdstream.ts. Sync natives: rt/tsn2_proc.h.
 import { Buffer } from "./buffer.ts";
+import { encodeAdvanced, decodeAdvanced } from "./internal/ipc_advanced.ts";
 import { constants as osConstants } from "./os.ts";
 import process from "./process.ts";
 import { pathFromFileURL } from "./internal/file_url.ts";
@@ -52,10 +53,11 @@ function signalNumber(sig: unknown): number {
 }
 
 // child environment: KEY=VALUE for each own key whose value is not undefined
-function envPairs(env: unknown): string[] {
+function envPairs(env: unknown, ipc = false): string[] {
   const e = (env === undefined || env === null ? process.env : env) as Record<string, unknown>;
   const out: string[] = [];
   for (const k of Object.keys(e)) {
+    if (ipc && (k === "NODE_CHANNEL_FD" || k === "NODE_CHANNEL_SERIALIZATION_MODE")) continue;
     const v = e[k];
     if (v !== undefined) out.push(k + "=" + String(v));
   }
@@ -335,22 +337,85 @@ export class ChildProcess extends EventEmitter {
 }
 
 // Port of Node 24.22.2 lib/internal/child_process.js (Control, setupChannel) and
-// lib/internal/child_process/serialization.js (json). SocketDuplex supplies the non-blocking write queue,
+// lib/internal/child_process/serialization.js. SocketDuplex supplies the non-blocking write queue,
 // the UTF-8 StringDecoder (setEncoding) and the fd watcher. The channel owns one close count, like an output pipe.
 class Control extends EventEmitter {
+  private explicit: boolean | undefined;
+  private refs = 0;
+  private writes = 0;
   constructor(private socket: SocketDuplex) {
     super();
   }
   get fd(): number { return this.socket.__fd; }
-  ref(): void { this.socket.__setRef(true); }
-  unref(): void { this.socket.__setRef(false); }
+
+  // Node's outstanding write requests keep the loop alive independently of channel.unref().
+  // SocketDuplex shares a single watcher between reads and writes, so combine both reasons here.
+  private updateRef(): void {
+    this.socket.__setRef(this.writes > 0 || (this.explicit ?? (this.refs > 0)));
+  }
+  ref(): void { this.explicit = true; this.updateRef(); }
+  unref(): void { this.explicit = false; this.updateRef(); }
+  refCounted(): void { this.refs++; this.updateRef(); }
+  unrefCounted(): void { this.refs--; this.updateRef(); }
+  startWrite(): void { this.writes++; this.updateRef(); }
+  finishWrite(): void { this.writes--; this.updateRef(); }
 }
 
-function setupChannel(cp: ChildProcess, fd: number): SocketDuplex {
+// Do not allocate a payload based on just the size header, or recopy it after every short read.
+class AdvancedFrames {
+  header = 0;
+  length = 0;
+  received = 0;
+  chunks: Buffer[] = [];
+
+  push(chunk: Buffer, emit: ((message: unknown) => void) | null): void {
+    let pos = 0;
+    while (pos < chunk.length) {
+      if (this.header < 4) {
+        this.length = this.length * 256 + chunk[pos++];
+        this.header++;
+        if (this.header === 4 && this.length < 3) throw new Error("Invalid advanced IPC message length");
+        continue;
+      }
+      const n = Math.min(chunk.length - pos, this.length - this.received);
+      const slice = chunk.subarray(pos, pos + n);
+      pos += n;
+      this.received += n;
+      if (this.received < this.length) {
+        this.chunks.push(slice);
+        return;
+      }
+      // Finish draining the partial frame after a local disconnect, without delivering new events.
+      this.header = 0;
+      if (!emit) return;
+      let payload = slice;
+      if (this.chunks.length) {
+        this.chunks.push(slice);
+        payload = Buffer.concat(this.chunks, this.length);
+        this.chunks.length = 0;
+      }
+      this.length = 0;
+      this.received = 0;
+      process.nextTick(emit, decodeAdvanced(payload));
+    }
+  }
+}
+
+function advancedBytes(message: unknown): Buffer {
+  const payload = encodeAdvanced(message);
+  const bytes = Buffer.allocUnsafe(payload.length + 4);
+  bytes.writeUInt32BE(payload.length, 0);
+  payload.copy(bytes, 4);
+  return bytes;
+}
+
+// Also used by the process bootstrap when this program inherits an IPC channel.
+export function __setupChannel(cp: any, fd: number, advanced: boolean, childSide = false): SocketDuplex {
   const socket = new SocketDuplex(fd);
-  cp.channel = new Control(socket);
+  const control = new Control(socket);
+  cp.channel = control;
   cp.connected = true;
-  cp.__closesNeeded++;
+  if (!childSide) cp.__closesNeeded++;
 
   // Messages arriving before the first listener wait until newListener has finished adding it.
   let pending: unknown[] = [];
@@ -376,9 +441,10 @@ function setupChannel(cp: ChildProcess, fd: number): SocketDuplex {
     else pending.push(message);
   }
 
-  // Node's JSON IPC does not wait for the peer to drain outstanding writes on disconnect.
+  // Node's IPC does not wait for the peer to drain outstanding writes on disconnect.
   // The socket close notification can come later, after cancelled writes have completed.
   const parts: string[] = [];
+  const frames = new AdvancedFrames();
   let disconnected = false;
   function onDisconnect(): void {
     if (disconnected) return;
@@ -386,6 +452,7 @@ function setupChannel(cp: ChildProcess, fd: number): SocketDuplex {
     cp.connected = false;
     cp.channel = null;
     pending = [];
+    frames.chunks.length = 0;
     parts.length = 0;
     cp.removeListener("newListener", onListener);
     cp.emit("disconnect");
@@ -401,14 +468,29 @@ function setupChannel(cp: ChildProcess, fd: number): SocketDuplex {
     }
     cp.connected = false;
     cp.channel = null;
-    if (!parts.length) process.nextTick(finish);
+    if (!parts.length && !frames.header) process.nextTick(finish);
   };
-  socket.setEncoding("utf8");
-  socket.on("data", (chunk: string) => {
+  if (!advanced) socket.setEncoding("utf8");
+  socket.on("data", (chunk: string | Buffer) => {
+    if (advanced) {
+      if (!cp.connected && !frames.header) return;
+      try {
+        frames.push(chunk as Buffer, cp.connected ? emitMessage : null);
+      } catch (err) {
+        socket.destroy(err as Error);
+        return;
+      }
+      if (!cp.connected && !frames.header) process.nextTick(finish);
+      return;
+    }
     if (!cp.connected && !parts.length) return;
-    const lines = chunk.split("\n");
+    const lines = (chunk as string).split("\n");
     const count = lines.length - 1;
     if (count > 0) {
+      if (!cp.connected) {
+        process.nextTick(finish);
+        return;
+      }
       if (parts.length) {
         lines[0] = parts.join("") + lines[0];
         parts.length = 0;
@@ -417,10 +499,6 @@ function setupChannel(cp: ChildProcess, fd: number): SocketDuplex {
         for (let i = 0; i < count; i++) process.nextTick(emitMessage, JSON.parse(lines[i]));
       } catch (err) {
         socket.destroy(err as Error);
-        return;
-      }
-      if (!cp.connected) {
-        process.nextTick(finish);
         return;
       }
     }
@@ -432,7 +510,7 @@ function setupChannel(cp: ChildProcess, fd: number): SocketDuplex {
   });
   socket.on("close", () => {
     onDisconnect();
-    maybeClose(cp);
+    if (!childSide) maybeClose(cp);
   });
   cp.send = (message?: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean => {
     if (typeof handle === "function") {
@@ -456,7 +534,7 @@ function setupChannel(cp: ChildProcess, fd: number): SocketDuplex {
       throw codedTypeError("ERR_INVALID_ARG_TYPE", 'The "message" argument must be one of type string, object, number, or boolean. ' + describeReceived(message));
     if (handle) throw codedTypeError("ERR_INVALID_HANDLE_TYPE", "This handle type cannot be sent");
     const swallow = (options as { swallowErrors?: boolean } | undefined)?.swallowErrors;
-    const bytes = Buffer.from(JSON.stringify(message) + "\n", "utf8");
+    const bytes = advanced ? advancedBytes(message) : Buffer.from(JSON.stringify(message) + "\n", "utf8");
     const n = socket.__tryIpcWrite(bytes);
     if (typeof n !== "number") {
       if (!swallow) {
@@ -468,7 +546,11 @@ function setupChannel(cp: ChildProcess, fd: number): SocketDuplex {
     } else {
       // Like Node's WriteWrap.oncomplete, report acceptance even when a later disconnect
       // cancels the write. Only immediate submission errors are reported by send().
-      socket.write(n === 0 ? bytes : bytes.subarray(n), "utf8", cb ? () => cb(null) : undefined);
+      control.startWrite();
+      socket.write(n === 0 ? bytes : bytes.subarray(n), "utf8", () => {
+        control.finishWrite();
+        if (cb) cb(null);
+      });
     }
     return socket.__writeQueueSize() < 65536 * 2;
   };
@@ -490,6 +572,10 @@ function flushStdio(cp: ChildProcess): void {
 }
 
 function onExit(cp: ChildProcess, code: number | null, sig: number): void {
+  // A queued send may already have released its reference. Once the process watcher retires,
+  // keep polling the channel for remaining reply chunks and EOF until its own watcher closes.
+  // An explicit channel.unref() still takes precedence.
+  if (!cp.__reaped && cp.channel) cp.channel.refCounted();
   cp.__reaped = true;
   cp.__watch = -1;
   // Output the child wrote before exiting that is being read goes first (libuv delivers pipe data that became ready before
@@ -527,10 +613,10 @@ function startChild(n: Normalized, options: Record<string, unknown>): ChildProce
   const ipc = modes.indexOf(-1);
   if (options.serialization !== undefined && options.serialization !== "json" && options.serialization !== "advanced")
     throw invalidArgValue("options.serialization", options.serialization);
-  const env = envPairs(options.env);
+  const advanced = options.serialization === "advanced";
+  const env = envPairs(options.env, ipc >= 0);
   if (ipc >= 0) {
-    if (options.serialization === "advanced") notSupported("child_process advanced IPC serialization");
-    env.push("NODE_CHANNEL_FD=" + ipc, "NODE_CHANNEL_SERIALIZATION_MODE=json");
+    env.push("NODE_CHANNEL_FD=" + ipc, "NODE_CHANNEL_SERIALIZATION_MODE=" + (advanced ? "advanced" : "json"));
   }
   const cp = new ChildProcess();
   cp.spawnfile = n.file;
@@ -567,7 +653,7 @@ function startChild(n: Normalized, options: Record<string, unknown>): ChildProce
     d.on("close", () => maybeClose(cp));
     cp.stdio.push(d);
   }
-  const channel = ipc >= 0 ? setupChannel(cp, channelFd) : null;
+  const channel = ipc >= 0 ? __setupChannel(cp, channelFd, advanced) : null;
   if (failed !== 0) {
     process.nextTick(() => {
       cp.__exited = true;

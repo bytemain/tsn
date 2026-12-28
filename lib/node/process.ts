@@ -82,8 +82,8 @@ declare function __tsn2_unsupported(what: string): never;
 function notYet(what: string): never {
   return __tsn2_unsupported("process." + what);
 }
-// ---- process as an event emitter: "exit", "beforeExit" and the signals are delivered (rt/tsn2_fdio.h); events tsn cannot
-// raise yet (uncaughtException, unhandledRejection, warning, message, ...) are refused rather than silently never emitted ----
+// ---- process as an event emitter: exit, signals and errors use rt/tsn2_fdio.h. The optional IPC bootstrap
+// (internal/ipc_child.ts) tracks message/disconnect listeners through newListener and removeListener. ----
 declare function __tsn2_signal_set(signo: number, on: boolean, fn: unknown): number;
 declare function __tsn2_set_exit_hook(fn: unknown): void;
 declare function __tsn2_kill(pid: number, sig: number): number;
@@ -108,6 +108,7 @@ function isSignal(ev: string): boolean {
 function checkEvent(ev: unknown, what: string): string {
   if (typeof ev === "string" && (ev === "exit" || ev === "beforeExit" || ev === "warning" || isSignal(ev))) return ev;
   if (typeof ev === "string" && (ev === "uncaughtException" || ev === "unhandledRejection" || ev === "uncaughtExceptionMonitor")) return ev;
+  if (ev === "message" || ev === "internalMessage" || ev === "disconnect" || ev === "error" || ev === "newListener" || ev === "removeListener") return ev;
   return notYet(`${what}(${typeof ev === "string" ? JSON.stringify(ev) : String(ev)})`);
 }
 // 'uncaughtException' (err, origin), 'uncaughtExceptionMonitor' (err, origin) and 'unhandledRejection' (reason, promise):
@@ -160,6 +161,7 @@ function signalUsed(ev: string, on: boolean): void {
 function addListener(ev: unknown, listener: unknown, prepend: boolean, what: string): typeof process {
   checkListener(listener);
   const name = checkEvent(ev, what);
+  if (events.has("newListener")) emit("newListener", name, (listener as any).listener || listener);
   let list = events.get(name);
   if (list === undefined) {
     if (isSignal(name)) signalUsed(name, true);
@@ -176,7 +178,7 @@ function onceWrap(ev: unknown, listener: unknown): Listener {
     if (state.fired) return undefined;
     state.fired = true;
     removeListener(ev as string, wrapped);
-    return (listener as Listener)(...args);
+    return (listener as Listener).apply(process, args);
   };
   wrapped.listener = listener;
   return wrapped;
@@ -201,20 +203,33 @@ export function removeListener(ev: string, listener: Listener): typeof process {
     if (l === listener || l.listener === listener) {
       list.splice(i, 1);
       if (list.length === 0) dropEvent(ev);
+      if (events.has("removeListener")) emit("removeListener", ev, l.listener || l);
       break;
     }
   }
   return process;
 }
 export function removeAllListeners(ev?: string): typeof process {
+  if (events.has("removeListener")) {
+    // Keep the notification hook installed through the last removal, including once wrappers.
+    if (ev === undefined) {
+      for (const name of Array.from(events.keys())) if (name !== "removeListener") removeAllListeners(name);
+      removeAllListeners("removeListener");
+    } else {
+      const list = rawListeners(ev);
+      for (let i = list.length - 1; i >= 0; i--) removeListener(ev, list[i]);
+    }
+    return process;
+  }
   if (ev === undefined) { for (const name of Array.from(events.keys())) dropEvent(name); }
   else if (events.has(ev)) dropEvent(ev);
   return process;
 }
 export function emit(ev: string, ...args: any[]): boolean {
   const list = events.get(ev);
+  if (list === undefined && ev === "error") throw args[0];
   if (list === undefined) return false;
-  for (const l of list.slice()) l(...args);
+  for (const l of list.slice()) l.apply(process, args);
   return true;
 }
 export function listenerCount(ev: string, listener?: Listener): number {
@@ -234,7 +249,11 @@ export function rawListeners(ev: string): Listener[] {
   return list === undefined ? [] : list.slice();
 }
 // Node's own process has internal newListener / removeListener listeners (signal setup), listed first
-export function eventNames(): string[] { return ["newListener", "removeListener"].concat(Array.from(events.keys())); }
+export function eventNames(): string[] {
+  const names = ["newListener", "removeListener"];
+  for (const name of Array.from(events.keys())) if (name !== "newListener" && name !== "removeListener") names.push(name);
+  return names;
+}
 export function setMaxListeners(n: number): typeof process { maxListeners = n; return process; }
 export function getMaxListeners(): number { return maxListeners; }
 

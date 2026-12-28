@@ -30,6 +30,25 @@ TSN2_FN int tsn2_socketpair_cloexec(int p[2]) {
 fail:
   { int e = errno; close(p[0]); close(p[1]); errno = e; return -1; }
 }
+// An IPC child inherits a blocking socket after exec. The event loop must never block on a large
+// message, and a later exec must not hold the channel open after this child has exited.
+TSN2_FN TsnV __tsn2_ipc_open(TsnV fdv) {
+#ifdef TSN2_EMBED
+  return tsn2_num(-(double)ENOTSUP);
+#else
+  int fd = tsn2_node_int(fdv), type;
+  socklen_t len = sizeof type;
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) < 0) return tsn2_num(-(double)errno);
+  if (type != SOCK_STREAM) return tsn2_num(-(double)EINVAL);
+  int fl = fcntl(fd, F_GETFL);
+  if (fl < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) return tsn2_num(-(double)errno);
+#ifdef SO_NOSIGPIPE
+  int one = 1;
+  if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one) < 0) return tsn2_num(-(double)errno);
+#endif
+  return tsn2_num(0);
+#endif
+}
 // an array of strings (a JS array) as a NULL-terminated malloc'd char* vector
 TSN2_FN char **tsn2_proc_strv(TsnV a) {
   uint32_t n = tsn2_isarr(a) ? ((TsnArr2 *)tsn2_o(a))->len : 0;

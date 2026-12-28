@@ -25,6 +25,7 @@ const PREFIX_ONLY: &[&str] = &["sea", "sqlite", "test", "test/reporters"];
 // present on Node's ESM namespace still serve internal imports and globals.
 const PRIVATE_EXPORTS: &[(&str, &[&str])] = &[
     ("buffer", &["ArrayBuffer", "BigInt64Array", "BigUint64Array", "DataView", "Float32Array", "Float64Array", "Int16Array", "Int32Array", "Int8Array", "SharedArrayBuffer", "TextDecoder", "TextEncoder", "Uint16Array", "Uint32Array", "Uint8Array", "Uint8ClampedArray", "bytesPerElement", "normalizeEncoding"]),
+    ("child_process", &["__setupChannel"]),
     ("crypto", &["Crypto", "SubtleCrypto", "pseudoRandomBytes"]),
     ("events", &["AbortController", "AbortSignal", "Atomics", "CustomEvent", "DOMException", "Event", "EventTarget", "Navigator", "__streamEventSlots", "kFirstEventParam", "navigator", "structuredClone"]),
     ("fs", &["FSWatcher", "StatWatcher", "__globAsync", "__globImpl", "__mkdtempDisposablePath", "__realpathNative", "__rmImpl", "__setFsStreams", "__setPromises", "direntFromStats"]),
@@ -308,6 +309,27 @@ fn uses_stdio_streams_in(sf: P<SourceFile>) -> bool {
         _ => false,
     })
 }
+/// An IPC child may only use the global process, with no import of child_process. Keep the stream and codec
+/// dependencies out of programs merely reading process.env. Include aliases and computed literal keys.
+fn names_ipc_member(sf: P<SourceFile>) -> bool {
+    let text = sf.text();
+    if !["send", "connected", "disconnect", "channel", "message", "internalMessage", "NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE"].iter().any(|w| mentions(text, w)) {
+        return false;
+    }
+    let mut found = false;
+    walk_code(sf.as_node(), &mut |n| {
+        found |= match n.kind() {
+            Kind::Identifier | Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => match n.text() {
+                "send" | "connected" | "disconnect" | "channel" | "NODE_CHANNEL_FD" | "NODE_CHANNEL_SERIALIZATION_MODE" => true,
+                "message" | "internalMessage" => n.kind() != Kind::Identifier,
+                _ => false,
+            },
+            _ => false,
+        };
+    });
+    found
+}
+
 /// Whether text names `name` as a whole identifier (`File` in `new File(` but not in `readFileSync`): a mention inside a
 /// longer identifier does not pull the global's module in.
 pub fn mentions(text: &str, name: &str) -> bool {
@@ -700,6 +722,14 @@ pub fn needed(files: &[P<SourceFile>], required: &[&str]) -> Vec<String> {
             }
         }
     }
+    // A module may re-export process to another file that uses its IPC members. Also consume a
+    // channel inherited by a spawner before it can leak into an unrelated grandchild's environment.
+    if out.contains(&module_file(&dir, "child_process"))
+        || (files.iter().any(|&sf| !is_lib_file(sf) && names_ipc_member(sf))
+            && files.iter().any(|&sf| !is_lib_file(sf) && (mentions_in(sf, "process", true) || imports_process(sf) || names_global_object(sf))))
+    {
+        add("internal/ipc_child", &mut out, &mut queue);
+    }
     while let Some(f) = queue.pop() {
         if scanned.contains(&f) {
             continue;
@@ -802,7 +832,7 @@ pub fn global_roots(c: &mut tsrs_checker::Checker, lib: &Lib, order: &[P<SourceF
     let mut roots: Vec<P<SourceFile>> = lib.bootstrap.clone();
     let used_mods = GLOBALS.iter().filter(|g| used.contains(&g.0)).map(|g| g.1);
     // ON_DEMAND modules are loaded only when a source file mentions their names (`needed`): present means used
-    for m in used_mods.chain(ON_DEMAND.iter().map(|x| x.1)).chain(ON_DEMAND_BY.iter().map(|x| x.1)).chain(["internal/stdio", "internal/blob_stream", "internal/stream_call", "internal/cts"]) {
+    for m in used_mods.chain(ON_DEMAND.iter().map(|x| x.1)).chain(ON_DEMAND_BY.iter().map(|x| x.1)).chain(["internal/stdio", "internal/ipc_child", "internal/blob_stream", "internal/stream_call", "internal/cts"]) {
         if let Some(&f) = lib.files.get(m)
             && !roots.contains(&f)
         {
