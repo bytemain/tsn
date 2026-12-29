@@ -23,19 +23,19 @@ declare function __tsn2_gpu_render_pass(target: number, clear: unknown, cmds: un
 
 // (natives are called, never passed around as values)
 const host = {
-  createBuffer: (id: number, size: number, usage: number) => __tsn2_gpu_create_buffer(id, size, usage),
-  writeBuffer: (id: number, offset: number, data: Uint8Array) => __tsn2_gpu_write_buffer(id, offset, data),
-  createTexture: (id: number, w: number, h: number, format: number, usage: number) => __tsn2_gpu_create_texture(id, w, h, format, usage),
-  writeTexture: (id: number, w: number, h: number, bytesPerRow: number, data: Uint8Array) => __tsn2_gpu_write_texture(id, w, h, bytesPerRow, data),
-  createView: (id: number, texture: number) => __tsn2_gpu_create_view(id, texture),
-  createSampler: (id: number, linear: boolean, repeat: boolean) => __tsn2_gpu_create_sampler(id, linear, repeat),
-  createShader: (id: number, code: string) => __tsn2_gpu_create_shader(id, code),
-  createBindGroupLayout: (id: number, entries: Uint32Array) => __tsn2_gpu_create_bind_group_layout(id, entries),
-  createPipelineLayout: (id: number, layouts: Uint32Array) => __tsn2_gpu_create_pipeline_layout(id, layouts),
-  createPipeline: (id: number, desc: Uint32Array, vs: string, fs: string) => __tsn2_gpu_create_pipeline(id, desc, vs, fs),
-  createBindGroup: (id: number, desc: Uint32Array) => __tsn2_gpu_create_bind_group(id, desc),
-  destroy: (id: number) => __tsn2_gpu_destroy(id),
-  renderPass: (target: number, clear: Float32Array, cmds: Uint32Array) => __tsn2_gpu_render_pass(target, clear, cmds),
+  createBuffer: (id: number, size: number, usage: number) => (ensure(), __tsn2_gpu_create_buffer(id, size, usage)),
+  writeBuffer: (id: number, offset: number, data: Uint8Array) => (ensure(), __tsn2_gpu_write_buffer(id, offset, data)),
+  createTexture: (id: number, w: number, h: number, format: number, usage: number) => (ensure(), __tsn2_gpu_create_texture(id, w, h, format, usage)),
+  writeTexture: (id: number, w: number, h: number, bytesPerRow: number, data: Uint8Array) => (ensure(), __tsn2_gpu_write_texture(id, w, h, bytesPerRow, data)),
+  createView: (id: number, texture: number) => (ensure(), __tsn2_gpu_create_view(id, texture)),
+  createSampler: (id: number, linear: boolean, repeat: boolean) => (ensure(), __tsn2_gpu_create_sampler(id, linear, repeat)),
+  createShader: (id: number, code: string) => (ensure(), __tsn2_gpu_create_shader(id, code)),
+  createBindGroupLayout: (id: number, entries: Uint32Array) => (ensure(), __tsn2_gpu_create_bind_group_layout(id, entries)),
+  createPipelineLayout: (id: number, layouts: Uint32Array) => (ensure(), __tsn2_gpu_create_pipeline_layout(id, layouts)),
+  createPipeline: (id: number, desc: Uint32Array, vs: string, fs: string) => (ensure(), __tsn2_gpu_create_pipeline(id, desc, vs, fs)),
+  createBindGroup: (id: number, desc: Uint32Array) => (ensure(), __tsn2_gpu_create_bind_group(id, desc)),
+  destroy: (id: number) => (ensure(), __tsn2_gpu_destroy(id)),
+  renderPass: (target: number, clear: Float32Array, cmds: Uint32Array) => (ensure(), __tsn2_gpu_render_pass(target, clear, cmds)),
 };
 
 const FORMAT: Record<string, number> = { bgra8unorm: 0x1b, rgba8unorm: 0x16 };
@@ -216,23 +216,66 @@ function createDevice(): { device: any; context: any } {
   return { device, context };
 }
 
-let started: { device: any; context: any } | null = null;
+let live: { device: any; context: any } | null = null;
+let native = false;
 let surfaceW = 0, surfaceH = 0;
 
 /** A surface the device draws to: a native layer handle from tsn:window, or 0 for an offscreen image. */
 export interface SurfaceInit { layer?: number; width: number; height: number }
 
+function objects(): { device: any; context: any } {
+  if (!live) live = createDevice();
+  return live;
+}
+// The native device comes up with its surface: at open() / getContext("webgpu"), or offscreen at the first GPU call.
+function startNative(init: SurfaceInit): void {
+  if (native) { __tsn2_gpu_resize(init.width, init.height); }
+  else if (!__tsn2_gpu_start(init.layer ?? 0, init.width, init.height)) throw new Error("tsn:gpu: no GPU device available");
+  native = true;
+  surfaceW = init.width; surfaceH = init.height;
+}
+function ensure(): void {
+  if (!native) startNative({ width: 1, height: 1 });
+}
+
 /** Bring the GPU up for one surface. Returns the WebGPU device and the canvas context that presents to the surface. */
 export function open(init: SurfaceInit): { device: any; context: any; format: string } {
-  if (!started) {
-    if (!__tsn2_gpu_start(init.layer ?? 0, init.width, init.height)) throw new Error("tsn:gpu: no GPU device available");
-    started = createDevice();
-  } else {
-    __tsn2_gpu_resize(init.width, init.height);
-  }
-  surfaceW = init.width; surfaceH = init.height;
-  return { device: started.device, context: started.context, format: "bgra8unorm" };
+  startNative(init);
+  const o = objects();
+  return { device: o.device, context: o.context, format: "bgra8unorm" };
 }
+
+/** A canvas for code written against the browser: `getContext("webgpu")` presents to the surface. */
+export function createCanvas(init: SurfaceInit): any {
+  return {
+    width: init.width,
+    height: init.height,
+    style: {},
+    getContext(kind: string): any {
+      if (kind !== "webgpu") return null;
+      startNative({ layer: init.layer, width: this.width, height: this.height });
+      return objects().context;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    getBoundingClientRect() { return { left: 0, top: 0, x: 0, y: 0, width: this.width, height: this.height }; },
+  };
+}
+
+const adapter = {
+  features: new Set<string>(),
+  limits: {},
+  info: { vendor: "", architecture: "", device: "", description: "wgpu-native" },
+  isFallbackAdapter: false,
+  requestDevice: async (): Promise<any> => objects().device,
+};
+/** The standard entry point, also installed as `navigator.gpu` by importing this module. */
+export const gpu = {
+  requestAdapter: async (): Promise<any> => adapter,
+  getPreferredCanvasFormat: (): string => "bgra8unorm",
+  wgslLanguageFeatures: new Set<string>(),
+};
+Object.defineProperty(navigator, "gpu", { value: gpu, configurable: true, enumerable: true });
 
 /** Tell the surface its new size in pixels. */
 export function resize(width: number, height: number): void {
