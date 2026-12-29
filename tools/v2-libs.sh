@@ -57,6 +57,16 @@ if grep -qE '^// tsn2-link: (net|sqlite)$' "$1"; then
     grep -qE '^// tsn2-link: icu(seg)?$' "$1" && A+=(-Wl,--allow-multiple-definition)
   fi
 fi
+#   gpu: tsn:gpu (rt/tsn2_gpu.h) — gpu/'s libtsn_gpu.a and the wgpu-native beside it (gpu/build.sh), plus the system
+#        frameworks wgpu's Metal backend needs.
+if grep -qE '^// tsn2-link: gpu$' "$1"; then
+  L=$TSN/gpu/target/$R/libtsn_gpu.a
+  [[ -f $L ]] || { echo "tsn: missing $L (gpu/build.sh)" >&2; exit 1; }
+  A+=("$L" "$TSN/gpu/target/$R/libwgpu_native.a")
+  if [ "$OS" = Darwin ]; then
+    A+=(-framework Metal -framework QuartzCore -framework CoreGraphics -framework Foundation -framework IOKit -framework Cocoa -Wl,-dead_strip)
+  fi
+fi
 #   Error.stack (rt/tsn2_stack.h): every program gets gcc's line tables (-g1: no type or variable information; the
 #   runtime maps return addresses to source positions through them). TSN_V2_STACKS=full at build time
 #   (`// tsn2-link: stacks-full`): no inlining of functions not declared inline and no sibling calls, so frames stay.
