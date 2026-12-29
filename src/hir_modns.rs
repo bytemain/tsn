@@ -42,7 +42,7 @@ impl Lower<'_> {
         // (the name of a shorthand property `{ ns }` reads the binding: the checker's symbol there is the property)
         let sym = match n.parent() {
             Some(p) if p.kind() == Kind::ShorthandPropertyAssignment && p.name() == Some(n) => self.c.get_shorthand_assignment_value_symbol(Some(p)),
-            _ => self.c.get_symbol_at_location_exported(n),
+            _ => self.expr_symbol(n),
         };
         let Some(sym) = sym else { return Ok(None) };
         if !sym.flags().intersects(tsrs_ast::SymbolFlags::Alias) || node::is_ambient_global_alias(sym) {

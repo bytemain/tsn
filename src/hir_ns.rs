@@ -73,7 +73,7 @@ impl<'c> Lower<'c> {
 
     /// An identifier that names an exported namespace variable or an enum member: (object, key).
     pub(super) fn ns_ref(&mut self, n: P<Node>) -> Option<(HExpr, Key)> {
-        let sym = self.c.get_symbol_at_location_exported(n)?;
+        let sym = self.expr_symbol(n)?;
         let d = sym.declarations().first().copied()?;
         let h = ns_holder(d)?;
         let name = d.name()?;

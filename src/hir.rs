@@ -1145,12 +1145,33 @@ impl<'c> Lower<'c> {
         }
     }
 
-    /// The variable an identifier refers to (via the checker's symbol → its declaration).
+    /// In `class Child extends obj.Base` and `obj.f<T>`, the checker's location
+    /// query treats `obj` as a namespace qualifier. That can skip a nearer value
+    /// binding and select an outer import. Resolve the receiver in value space
+    /// before deciding whether to link its members statically.
+    fn expr_symbol(&mut self, n: P<Node>) -> Option<P<tsrs_ast::Symbol>> {
+        if n.kind() == Kind::Identifier {
+            let mut root = n;
+            while let Some(p) = root.parent()
+                && p.kind() == Kind::PropertyAccessExpression
+                && p.as_property_access_expression().expression == root
+            {
+                root = p;
+            }
+            if root != n && root.parent().is_some_and(|p| p.kind() == Kind::ExpressionWithTypeArguments) {
+                use tsrs_ast::SymbolFlags;
+                let sym = self.c.resolve_name_exported(n.text(), n, SymbolFlags::Value | SymbolFlags::Alias, false)?;
+                return Some(self.c.get_merged_symbol_exported(sym));
+            }
+        }
+        self.c.get_symbol_at_location_exported(n)
+    }
+
     /// The symbol an identifier reads: for the name of a shorthand property (`{ x }`) the value `x` names, not the property.
     fn value_symbol(&mut self, n: P<Node>) -> Option<P<tsrs_ast::Symbol>> {
         match n.parent() {
             Some(p) if p.kind() == Kind::ShorthandPropertyAssignment && p.name() == Some(n) => self.c.get_shorthand_assignment_value_symbol(Some(p)),
-            _ => self.c.get_symbol_at_location_exported(n).and_then(|s| self.js_symbol(n, s)),
+            _ => self.expr_symbol(n).and_then(|s| self.js_symbol(n, s)),
         }
     }
 
@@ -1203,7 +1224,7 @@ impl<'c> Lower<'c> {
                 if self.cts_binding(e).is_some() || self.is_require_alias(e) || self.is_linked_binding(e) {
                     return Ok(None);
                 }
-                let Some(sym) = self.c.get_symbol_at_location_exported(e) else { return Ok(None) };
+                let Some(sym) = self.expr_symbol(e) else { return Ok(None) };
                 if !sym.flags().intersects(tsrs_ast::SymbolFlags::Alias) || node::is_ambient_global_alias(sym) {
                     return Ok(None);
                 }

@@ -207,7 +207,7 @@ impl Lower<'_> {
         match e.kind() {
             Kind::Identifier => {
                 if self.cts_binding(e).is_some() { return Ok(None); }
-                let Some(sym) = self.c.get_symbol_at_location_exported(e) else { return Ok(None) };
+                let Some(sym) = self.expr_symbol(e) else { return Ok(None) };
                 if !sym.flags().intersects(tsrs_ast::SymbolFlags::Alias) {
                     return Ok(None);
                 }

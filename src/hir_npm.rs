@@ -39,7 +39,7 @@ impl Lower<'_> {
         if n.kind() != Kind::Identifier {
             return false;
         }
-        let Some(sym) = self.c.get_symbol_at_location_exported(n) else { return false };
+        let Some(sym) = self.expr_symbol(n) else { return false };
         if !sym.flags().intersects(tsrs_ast::SymbolFlags::Alias) {
             return false;
         }
