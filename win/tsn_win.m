@@ -18,10 +18,13 @@ static NSView *gView = nil;
 static NSCursor *gCursor = nil;
 static int gPipe[2] = { -1, -1 };
 static atomic_bool gTickPending = false, gOpen = false;
+// Ticks left at the fast rate: input keeps it topped up, so an idle window polls slowly and a busy one every 8 ms.
+static atomic_int gBusy = 120;
 
 static void push(int kind, double a, double b, double c, double d, double e, double f, const char *text) {
   if (gQn == gQcap) { gQcap = gQcap ? gQcap * 2 : 64; gQ = realloc(gQ, gQcap * sizeof(Ev)); }
   gQ[gQn++] = (Ev){ kind, { a, b, c, d, e, f }, text ? strdup(text) : NULL };
+  atomic_store(&gBusy, 120);
 }
 
 static double mods_of(NSEvent *e) {
@@ -141,7 +144,9 @@ static TsnDelegate *gDelegate = nil;
 static void *tick_main(void *arg) {
   (void)arg;
   while (atomic_load(&gOpen)) {
-    usleep(8000);
+    int busy = atomic_load(&gBusy);
+    if (busy > 0) atomic_store(&gBusy, busy - 1);
+    usleep(busy > 0 ? 8000 : 50000);
     if (!atomic_exchange(&gTickPending, true)) { char c = 1; if (write(gPipe[1], &c, 1) < 0) {} }
   }
   return NULL;
