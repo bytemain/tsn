@@ -90,11 +90,11 @@ fn scan_refs(t: &str, out: &mut BTreeSet<(Ref, u64)>) {
 /// pages of the code that runs again (an explicit section also turns gcc's hot/cold partitioning off for them alone).
 /// The linker's default script puts `.text.hot.*` together (other `.text.<name>` sections stay with their file's code);
 /// order.ld (emit_c_layout.rs) also puts the inits, `.text.hot.tsn2_init.<id>`, in the order they run.
-pub(super) const INIT_SEC: &str = if cfg!(target_os = "macos") { "" } else { "__attribute__((section(\".text.hot.tsn2_init\"))) " };
+pub(super) const INIT_SEC: &str = "__attribute__((TSN2_INIT_ATTR(section(\".text.hot.tsn2_init\")))) ";
 
 fn proto(o: &mut String, u: &Unit, inits: &[DeclId]) {
     let sec = if inits.contains(&u.id) {
-        if cfg!(target_os = "macos") { String::new() } else { format!("__attribute__((section(\".text.hot.tsn2_init.{:016x}\"))) ", u.id.0) }
+        format!("__attribute__((TSN2_INIT_ATTR(section(\".text.hot.tsn2_init.{:016x}\")))) ", u.id.0)
     } else {
         super::super::heat::c_attr(u.id).to_string()
     };

@@ -83,6 +83,10 @@ jobs:
           (cd icu && cargo build --release)
           (cd net && cargo build --release)
 
+      - name: Check split ELF section bounds and static GC roots
+        if: matrix.target == 'linux-x86_64'
+        run: bash tools/test-split-elf.sh
+
       - name: Compare file streams and readline with Node on kqueue
         if: matrix.target == 'darwin-aarch64'
         timeout-minutes: 12

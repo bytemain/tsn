@@ -52,7 +52,11 @@
 #define TSN2_I(...) __VA_ARGS__
 #define TSN2_RT_UNIT 1
 #endif
+// Select the section spelling here alongside its bounds: the C target may differ
+// from the host that ran tsn. Mach-O also omits the ELF init layout attributes.
 #ifdef __APPLE__
+#define TSN2_DATA_SECTION(name) section("__DATA," #name)
+#define TSN2_INIT_ATTR(attr)
 #define TSN2_WEAK_REF __attribute__((weak_import))
 #define TSN2_SEC_BOUNDS(ty, name) \
   extern ty __start_##name[] __asm__("section$start$__DATA$" #name); \
@@ -61,6 +65,17 @@
   extern ty a[] __asm__("section$start$__DATA$" #sec); \
   extern ty b[] __asm__("section$end$__DATA$" #sec)
 #else
+// Android's lld can collect records reached only via __start_/__stop_.
+// 'used' keeps them in the object; 'retain' keeps them at --gc-sections.
+#if defined(__ANDROID__) && defined(__has_attribute)
+#if __has_attribute(retain)
+#define TSN2_DATA_SECTION(name) section(#name), retain
+#endif
+#endif
+#ifndef TSN2_DATA_SECTION
+#define TSN2_DATA_SECTION(name) section(#name)
+#endif
+#define TSN2_INIT_ATTR(attr) attr
 #define TSN2_WEAK_REF __attribute__((weak))
 #define TSN2_SEC_BOUNDS(ty, name) \
   extern ty __start_##name[] __attribute__((weak)); \

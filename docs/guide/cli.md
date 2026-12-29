@@ -61,6 +61,22 @@ make -C build/units -j RT="$PWD/rt" LIBS="$(tools/v2-libs.sh build/units/main.c)
 
 Split builds link non-PIE by default on Linux x86-64 so that start-up performs no relocations. `TSN_V2_PIE=1` builds a PIE instead (`src/emit_c_split.rs`, `makefile`; [design-v2-ir.md](../design-v2-ir.md) §10.1).
 
+### Cross-compiling split C for Android arm64
+
+Generate fresh C and use the matching `rt/` headers. The C target selects ELF or Mach-O section names. The generated Makefile still has host defaults, so clear the host linker and post-processing flags. For a program with no extra native dependencies, set `ANDROID_NDK_BIN` to the NDK LLVM toolchain's absolute `bin` path and run from the tsn source tree.
+
+```bash
+TSN_V2_PIE=1 TSN_V2_SPLIT=build/android tsn build app.ts
+make -C build/android -j RT="$PWD/rt" CC="$ANDROID_NDK_BIN/aarch64-linux-android29-clang" \
+  PIE= PIELD= PACK= FRAMES= ORDERLD= ALIGN= DEBUGSPLIT=: \
+  CFLAGS="-O1 -ffp-contract=off -fPIE -ffunction-sections -fdata-sections" \
+  LDFLAGS="-pie -Wl,--gc-sections"
+```
+
+Link the split units and runtime into the same ELF image. Android scans its readable, writable load segments for static references, including cached regular expressions. This works without `TSN2_EMBED`, which is for single-unit archives. NDK r27 Clang retains the registration tables under `--gc-sections`. With older compilers lacking `retain`, pass `-Wl,-z,nostart-stop-gc` to lld or use linker script `KEEP` rules.
+
+Run `tools/test-split-elf.sh` with `ANDROID_NDK_BIN` and `qemu-aarch64` to check the PIE's section bounds and exercise the same objects with static Bionic under GC stress. With no NDK configured, the test runs the scanner on Linux with the usual start symbol hidden.
+
 ---
 
 ## Compiling the C yourself

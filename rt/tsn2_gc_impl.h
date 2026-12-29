@@ -988,17 +988,7 @@ TSN2_FN void tsn2_gc_weak_done(void) {
   tsn2_intern_sweep(tsn2_gc_alive_p);
   for (uint32_t i = 0; i < tsn2_gc.nsweepers; i++) tsn2_gc.sweepers[i]();
 }
-// static data: .data and .bss of the program (module variables, caches, the runtime's prototypes and tables), but the
-// collector's own state
-#ifndef __APPLE__
-extern char __data_start[] __attribute__((weak)), _end[] __attribute__((weak));
-#endif
-#if defined(TSN2_EMBED) && defined(__ELF__)
-// Linker-defined header of the containing image. A host linker may split
-// writable data across load segments or omit the usual CRT boundary symbols.
-#include <elf.h>
-extern const unsigned char __ehdr_start[] __attribute__((visibility("hidden")));
-#endif
+// Scan globals and caches, excluding the collector's own state and pointer-free tables.
 // (the words are filtered first with the heap bounds in registers — raw, or tagged BigInt / string / object / symbol, into
 // [lo, hi) — and only those go through tsn2_gc_conservative: most words of the statics and of the stack are numbers, null
 // pointers and pointers to malloc'd or static data. The scan was 20 us a collection for 0.1 MB of statics, 70 % of a
@@ -1063,38 +1053,47 @@ TSN2_FN void tsn2_scan_statics_span(const char *lo, const char *hi) {
   }
   if (at < hi) tsn2_scan_range(at, hi);
 }
-#ifdef __APPLE__
-TSN2_FN size_t tsn2_statics_bytes(void) {
-  unsigned long sz = 0, dsz = 0;
-  getsegmentdata(&_mh_execute_header, "__DATA", &sz);
-  getsegmentdata(&_mh_execute_header, "__DATA_DIRTY", &dsz);
-  return (size_t)sz + (size_t)dsz;
-}
-#endif
-TSN2_FN void tsn2_scan_statics(void) {
-  uint64_t t0 = tsn2_gc.stats ? tsn2_gc_ns() : 0;
-#ifdef __APPLE__
-  unsigned long sz = 0;
-  const char *d = (const char *)getsegmentdata(&_mh_execute_header, "__DATA", &sz);
-  if (d && sz) tsn2_scan_statics_span(d, d + sz);
-  unsigned long dsz = 0;
-  const char *dd = (const char *)getsegmentdata(&_mh_execute_header, "__DATA_DIRTY", &dsz);
-  if (dd && dsz) tsn2_scan_statics_span(dd, dd + dsz);
-#elif defined(TSN2_EMBED) && defined(__ELF__)
+// Use the same ranges for collection and TSN2_GC_STATS. On Android the CRT
+// can leave __data_start undefined even in a PIE. The linker supplies the
+// ELF header of this image for both split programs and embedded libraries.
+#if defined(__ELF__) && (defined(__ANDROID__) || defined(TSN2_EMBED))
+#include <elf.h>
+extern const unsigned char __ehdr_start[] __attribute__((visibility("hidden")));
+TSN2_FN size_t tsn2_static_ranges(bool scan) {
   const Elf64_Ehdr *eh = (const Elf64_Ehdr *)__ehdr_start;
   const Elf64_Phdr *ph = (const Elf64_Phdr *)(__ehdr_start + eh->e_phoff);
   uintptr_t bias = 0;
+  size_t bytes = 0;
   for (unsigned i = 0; i < eh->e_phnum; i++)
     if (ph[i].p_type == PT_LOAD && !ph[i].p_offset) { bias = (uintptr_t)eh - ph[i].p_vaddr; break; }
   for (unsigned i = 0; i < eh->e_phnum; i++) {
     if (ph[i].p_type != PT_LOAD || (ph[i].p_flags & (PF_R | PF_W)) != (PF_R | PF_W)) continue;
     const char *lo = (const char *)(bias + ph[i].p_vaddr);
-    tsn2_scan_statics_span(lo, lo + ph[i].p_memsz);
+    bytes += ph[i].p_memsz;
+    if (scan) tsn2_scan_statics_span(lo, lo + ph[i].p_memsz);
   }
+  return bytes;
+}
+#elif defined(__APPLE__)
+TSN2_FN size_t tsn2_static_ranges(bool scan) {
+  unsigned long sz = 0, dsz = 0;
+  const char *d = (const char *)getsegmentdata(&_mh_execute_header, "__DATA", &sz);
+  if (scan && d && sz) tsn2_scan_statics_span(d, d + sz);
+  const char *dd = (const char *)getsegmentdata(&_mh_execute_header, "__DATA_DIRTY", &dsz);
+  if (scan && dd && dsz) tsn2_scan_statics_span(dd, dd + dsz);
+  return (size_t)sz + (size_t)dsz;
+}
 #else
-  if (!__data_start || !_end) return;
-  tsn2_scan_statics_span(__data_start, _end);
+extern char __data_start[] __attribute__((weak)), _end[] __attribute__((weak));
+TSN2_FN size_t tsn2_static_ranges(bool scan) {
+  if (!__data_start || !_end) return 0;
+  if (scan) tsn2_scan_statics_span(__data_start, _end);
+  return (uintptr_t)_end - (uintptr_t)__data_start;
+}
 #endif
+TSN2_FN void tsn2_scan_statics(void) {
+  uint64_t t0 = tsn2_gc.stats ? tsn2_gc_ns() : 0;
+  tsn2_static_ranges(true);
   if (t0) tsn2_ns_statics += tsn2_gc_ns() - t0;
 }
 // the machine stack from this frame up to main's (the caller spilled the callee-saved registers into its frame)
@@ -2207,11 +2206,7 @@ TSN2_FN void tsn2_gc_report(void) {
           (unsigned long long)tsn2_gc.stack_hits, (unsigned long long)tsn2_gc.n_cards, (unsigned long long)tsn2_gc.n_walk,
           (unsigned long long)tsn2_gc.n_promoted, (unsigned long long)tsn2_gc.n_pinned_evac, tsn2_gc.npinned_pages);
   struct rusage ru; getrusage(RUSAGE_SELF, &ru);
-#ifdef __APPLE__
-  fprintf(stderr, "gc: page faults %ld; conservative .data/.bss scan %.1f ms (%.1f MB)\n", ru.ru_minflt, tsn2_ns_statics / 1e6, (double)tsn2_statics_bytes() / 1e6);
-#else
-  fprintf(stderr, "gc: page faults %ld; conservative .data/.bss scan %.1f ms (%.1f MB)\n", ru.ru_minflt, tsn2_ns_statics / 1e6, (double)(_end - __data_start) / 1e6);
-#endif
+  fprintf(stderr, "gc: page faults %ld; conservative .data/.bss scan %.1f ms (%.1f MB)\n", ru.ru_minflt, tsn2_ns_statics / 1e6, (double)tsn2_static_ranges(false) / 1e6);
   double run = (tsn2_gc_ns() - tsn2_gc.ns_start) / 1e6, gc = (tsn2_gc.ns_minor + tsn2_gc.ns_major) / 1e6;
   fprintf(stderr, "gc: pauses max %.2f ms minor, %.2f ms major; gc %.1f ms of %.1f ms since start (%.1f%%)\n",
           tsn2_gc.max_minor / 1e6, tsn2_gc.max_major / 1e6, gc, run, run > 0 ? 100 * gc / run : 0);

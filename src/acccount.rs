@@ -249,9 +249,8 @@ pub fn count(f: &LFunc, strs: &Strings, bi: usize, j: usize, i: &LInst, v: &dyn 
         _ => return String::new(),
     };
     let wh = place(f, i);
-    const ACC_SEC: &str = if cfg!(target_os = "macos") { "__DATA,tsn2_acc" } else { "tsn2_acc" };
     format!(
-        "  {{ static TsnAccN2 ac_ __attribute__((section(\"{ACC_SEC}\"), used, aligned(8))) = {{ 0x{:016x}ull, {bi}, {j}, \"{op}\", {}, {} }}; {c}; }}\n",
+        "  {{ static TsnAccN2 ac_ __attribute__((TSN2_DATA_SECTION(tsn2_acc), used, aligned(8))) = {{ 0x{:016x}ull, {bi}, {j}, \"{op}\", {}, {} }}; {c}; }}\n",
         f.id.0,
         cstr(&key),
         cstr(&wh)
@@ -270,8 +269,7 @@ fn copies(f: &LFunc, strs: &Strings, i: &LInst, v: &dyn Fn(LVal) -> String) -> O
         _ => return None,
     };
     let wh = cstr(&place(f, i));
-    const ACC_SEC: &str = if cfg!(target_os = "macos") { "__DATA,tsn2_acc" } else { "tsn2_acc" };
-    let one = |op: &str, x: LVal| format!("  {{ static TsnAccN2 ac_ __attribute__((section(\"{ACC_SEC}\"), used, aligned(8))) = {{ 0x{:016x}ull, 0, 0, \"{op}\", \"{what}\", {wh} }}; tsn2_acn_note(&ac_, {}, TSN2_AW_OWN, TSN2_AC_NONE, 0); }}\n", f.id.0, v(x));
+    let one = |op: &str, x: LVal| format!("  {{ static TsnAccN2 ac_ __attribute__((TSN2_DATA_SECTION(tsn2_acc), used, aligned(8))) = {{ 0x{:016x}ull, 0, 0, \"{op}\", \"{what}\", {wh} }}; tsn2_acn_note(&ac_, {}, TSN2_AW_OWN, TSN2_AC_NONE, 0); }}\n", f.id.0, v(x));
     let mut o = one("copy-tgt", t);
     for x in src {
         o.push_str(&one("copy-src", x));
@@ -309,8 +307,7 @@ pub fn tag(f: &LFunc, strs: &Strings, i: &LInst, v: &dyn Fn(LVal) -> String) -> 
         LOp::Call(..) | LOp::CallMethodElem(..) | LOp::CallDirect(..) | LOp::Opt(OOp::Call { .. } | OOp::CallMaybe { .. } | OOp::CallG { .. }) => ("call".to_string(), 1),
         _ => return String::new(),
     };
-    const ORG_SEC: &str = if cfg!(target_os = "macos") { "__DATA,tsn2_org" } else { "tsn2_org" };
-    format!("  {{ static TsnOrg2 og_ __attribute__((section(\"{ORG_SEC}\"), used, aligned(8))) = {{ {}, {} }}; tsn2_org_tag({}, &og_, {keep}); }}\n", cstr(&op), cstr(&place(f, i)), v(i.dst))
+    format!("  {{ static TsnOrg2 og_ __attribute__((TSN2_DATA_SECTION(tsn2_org), used, aligned(8))) = {{ {}, {} }}; tsn2_org_tag({}, &og_, {keep}); }}\n", cstr(&op), cstr(&place(f, i)), v(i.dst))
 }
 
 fn cstr(s: &str) -> String {
@@ -327,8 +324,7 @@ pub fn entry(f: &LFunc) -> String {
     let wh = cstr(&format!("{}:{}", place_head(f), f.name));
     let mut o = String::new();
     let mut one = |key: String, x: &str| {
-        const ACC_SEC: &str = if cfg!(target_os = "macos") { "__DATA,tsn2_acc" } else { "tsn2_acc" };
-        let _ = std::fmt::Write::write_fmt(&mut o, format_args!("  {{ static TsnAccN2 ac_ __attribute__((section(\"{ACC_SEC}\"), used, aligned(8))) = {{ 0x{:016x}ull, 0, 0, \"param\", {}, {wh} }}; tsn2_acn_note(&ac_, {x}, TSN2_AW_OWN, TSN2_AC_NONE, 0); }}\n", f.id.0, cstr(&key)));
+        let _ = std::fmt::Write::write_fmt(&mut o, format_args!("  {{ static TsnAccN2 ac_ __attribute__((TSN2_DATA_SECTION(tsn2_acc), used, aligned(8))) = {{ 0x{:016x}ull, 0, 0, \"param\", {}, {wh} }}; tsn2_acn_note(&ac_, {x}, TSN2_AW_OWN, TSN2_AC_NONE, 0); }}\n", f.id.0, cstr(&key)));
     };
     if matches!(f.kind, super::hir::FnKind::Method) {
         one("this".into(), "this_");

@@ -7,13 +7,8 @@
 
 typedef struct TsnFnSrc2 { TsnCode2 code; const TsnLz2 *blob; uint32_t start, end, kind; } TsnFnSrc2;
 enum { TSN2_SRC_SLICE = 0, TSN2_SRC_NATIVE = 1 /* kinds >= 2: refused, naming tsn2_src_refused[kind] */ };
-#ifdef __APPLE__
 #define TSN2_FNSRC(h, blob, s, e, k) \
-  static const TsnFnSrc2 fsrc_##h __attribute__((section("__DATA,tsn2_src"), used, aligned(8))) = { e_##h, blob, s, e, k };
-#else
-#define TSN2_FNSRC(h, blob, s, e, k) \
-  static const TsnFnSrc2 fsrc_##h __attribute__((section("tsn2_src"), used, aligned(8))) = { e_##h, blob, s, e, k };
-#endif
+  static const TsnFnSrc2 fsrc_##h __attribute__((TSN2_DATA_SECTION(tsn2_src), used, aligned(8))) = { e_##h, blob, s, e, k };
 TSN2_SEC_BOUNDS(const TsnFnSrc2, tsn2_src);
 // defined (weak) by every unit of a program built with TSN_V2_FN_SOURCE=none
 extern const char tsn2_fnsrc_none TSN2_WEAK_REF;

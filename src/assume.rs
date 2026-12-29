@@ -510,8 +510,7 @@ pub fn check_text(c: &TChk, t: super::lir::LTy) -> Option<String> {
     }
     Some(match parse(&c.desc)? {
         Asm::Count => {
-            const ASM_SEC: &str = if cfg!(target_os = "macos") { "__DATA,tsn2_asm" } else { "tsn2_asm" };
-            format!("({{ static TsnAsmP2 p_ __attribute__((section(\"{ASM_SEC}\"), used, aligned(8))) = {{ {key} }}; TsnV a_ = $0; tsn2_asm_note(&p_, a_); {conv}; }})")
+            format!("({{ static TsnAsmP2 p_ __attribute__((TSN2_DATA_SECTION(tsn2_asm), used, aligned(8))) = {{ {key} }}; TsnV a_ = $0; tsn2_asm_note(&p_, a_); {conv}; }})")
         }
         Asm::Prim(tf, int) => {
             let mut alt = Vec::new();
