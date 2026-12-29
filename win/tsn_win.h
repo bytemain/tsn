@@ -1,0 +1,34 @@
+// The native half of tsn:window and tsn:text (rt/tsn2_win.h): one AppKit window whose content is a Metal layer, its
+// input as a queue of flat records, and glyphs from the system's fonts. Everything is called on the main thread.
+#ifndef TSN_WIN_H
+#define TSN_WIN_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum { TSN_EV_NONE = 0, TSN_EV_POINTER = 1, TSN_EV_WHEEL = 2, TSN_EV_KEY = 3, TSN_EV_MENU = 4, TSN_EV_RESIZE = 5, TSN_EV_OPEN = 6, TSN_EV_CLOSE = 7 };
+
+/** Open the window. Returns its CAMetalLayer (NULL on failure). */
+void *tsn_win_open(double width, double height, const char *title);
+/** A descriptor that becomes readable when events may be waiting (a steady tick while the window is open). */
+int tsn_win_fd(void);
+/** Let AppKit handle what is waiting; input lands in the queue. Returns the number of queued events. */
+int tsn_win_pump(void);
+/** Take the oldest event: its kind, six numbers and (key name, opened path) a NUL-terminated string valid until the next call. */
+int tsn_win_event(double v[6], const char **text);
+/** Size of the content in pixels and the pixels per point. */
+void tsn_win_size(double v[3]);
+void tsn_win_set_title(const char *title);
+void tsn_win_set_cursor(int kind);
+void tsn_win_copy(const char *text);
+/** A modal open panel; a malloc'd path or NULL. */
+char *tsn_win_pick(bool folders, bool files);
+/** Menus: lines of "title" (a menu) and "\ttitle\tkey\tid" (an item; an empty title is a separator). */
+void tsn_win_menus(const char *spec);
+void tsn_win_close(void);
+
+bool tsn_text_font(int font, int kind, double px);
+double tsn_text_metric(int font, int which);
+/** One glyph as premultiplied white RGBA8 rows, top first; the caller frees. */
+uint8_t *tsn_text_glyph(int font, uint32_t codepoint, double *advance, int *width, int *height);
+#endif
