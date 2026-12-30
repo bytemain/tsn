@@ -77,6 +77,65 @@ Link the split units and runtime into the same ELF image. Android scans its read
 
 Run `tools/test-split-elf.sh` with `ANDROID_NDK_BIN` and `qemu-aarch64` to check the PIE's section bounds and exercise the same objects with static Bionic under GC stress. With no NDK configured, the test runs the scanner on Linux with the usual start symbol hidden.
 
+### Training a split build
+
+Two optional profiles address different decisions. Clang IR PGO optimizes the emitted C and runtime. A tsn dispatch profile selects specific property reads and method calls during C emission, even inside callbacks. Both are off by default. Keep the same sources, build paths, compiler versions and target for training and use. Record a representative short run, then measure later frames and a second scene with the same profile. Check outputs, elapsed time and code size.
+
+The following Bash commands use the [stereo traversal](../../bench/frame-dispatch/README.md) from the source tree on Linux. For LLVM PGO use a matched Clang, compiler-rt and `llvm-profdata`. For dispatch feedback alone you can set `cc=gcc` on Linux and skip the LLVM steps. For Android, set `ANDROID_NDK_BIN` as above, copy each executable to the device before running it and copy each profile back to the host before using it. The example uses no additional native libraries.
+
+```bash
+export TSN_V2_PIE=1
+project=bench/frame-dispatch/main.ts
+cc=clang
+profdata=llvm-profdata
+if [[ -n ${ANDROID_NDK_BIN:-} ]]; then
+  cc="$ANDROID_NDK_BIN/aarch64-linux-android29-clang"
+  profdata="$ANDROID_NDK_BIN/llvm-profdata"
+fi
+emit_split() {
+  TSN_V2_SPLIT="$1" TSN_OUT="$1/main.c" tsn build "$project"
+}
+build_split() {
+  make -C "$1" -j4 RT="$PWD/rt" CC="$cc" \
+    PIE= PIELD= PACK= FRAMES= ORDERLD= ALIGN= DEBUGSPLIT=: \
+    CFLAGS="-O2 -fPIC -fvisibility=hidden -ffp-contract=off -fno-strict-aliasing -ffunction-sections -fdata-sections" \
+    LDFLAGS="-pie -Wl,--gc-sections" "${@:2}"
+}
+emit_split build/plain
+build_split build/plain
+```
+
+**Clang IR PGO** uses the same split directory for both builds. `LLVMGEN=1` instruments all application units and the runtime and links the profile runtime. Wait for normal exit. Use a fresh output filename for each run. Merge multiple raw files by passing all of them to the same merge command. Keep zero counts, including for cold functions.
+
+```bash
+emit_split build/llvm
+build_split build/llvm LLVMGEN=1
+LLVM_PROFILE_FILE="$PWD/train.profraw" ./build/llvm/prog train
+"$profdata" merge -o train.profdata train.profraw
+build_split build/llvm LLVMPROF="$PWD/train.profdata"
+./build/llvm/prog holdout
+./build/llvm/prog mixed
+```
+
+The Makefile checks the profile content when deciding whether to reuse objects. Do not mix `LLVMGEN` or `LLVMPROF` with the GCC runtime-only `RTGEN` or `RTPROF` options. Retrain if Clang reports a stale or missing profile.
+
+For an external host, add the `objects` make target to each invocation, e.g. `build_split build/llvm LLVMGEN=1 objects`. When compiling manually, pass the flags in `rt.defs` to the runtime as well as the application, including `-DTSN2_DP_TRAIN=1` during dispatch training. The response file `objects.rsp` lists the generated objects and exactly one runtime object, relative to the split directory. At the final training link pass `-fprofile-generate` through the target Clang driver to bring in compiler-rt. Omit it at the optimized link. Keep any host-specific entry point handling in both builds.
+
+**Dispatch feedback** is independent of the LLVM data. Set `TSN_V2_DISPATCH=generate` only for the training emission. Set `TSN_V2_DISPATCH_OUT` on the training process to write the profile at normal exit. A host that stays alive can call `void tsn2_dp_dump(void)` between frames in the training build to write the counts so far.
+
+```bash
+TSN_V2_DISPATCH=generate emit_split build/count
+build_split build/count
+TSN_V2_DISPATCH_OUT="$PWD/sites.txt" ./build/count/prog train
+TSN_V2_DISPATCH="$PWD/sites.txt" emit_split build/sites
+build_split build/sites
+bench/frame-dispatch/check.sh ./build/plain/prog ./build/sites/prog
+```
+
+The compiler selects up to 256 sites with at least 1,024 observations each and a conservative dominance estimate of at least 90%. It checks the current inline cache's first receiver layout and storage kind, the prototype epoch where needed, and the actual function entry for calls. The original operation handles misses. The profile stores numeric site and declaration IDs, never addresses or slot offsets. In these two emission modes tsn bypasses its function cache. The optimized program has no counters. Use `TSN_V2_STATS=dispatch` during re-emission to see the selected sites, including the property key and target ID. Kinds 1, 2 and 3 probe an inline slot, overflow slot or prototype cache entry respectively. Kind 4 tests a method already loaded before argument evaluation.
+
+To combine the two, emit `build/sites` with the dispatch profile first. Then repeat the LLVM training and use steps in that directory with a fresh raw file and merged data. Regenerating C between those two steps invalidates LLVM's training. Run `tools/test-split-pgo.sh` and `tools/test-split-dispatch.sh` with `TSN` set to an absolute compiler path to exercise each workflow. Both tests also accept `ANDROID_NDK_BIN` and `QEMU_AARCH64`.
+
 ---
 
 ## Compiling the C yourself

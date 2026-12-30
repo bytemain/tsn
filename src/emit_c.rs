@@ -14,6 +14,8 @@ mod sited;
 pub(crate) use exc::{live_in, operands, reads, succs};
 #[path = "emit_c_cold.rs"]
 mod cold;
+#[path = "emit_c_dispatch.rs"]
+pub(crate) mod dispatch;
 #[path = "emit_c_split.rs"]
 pub mod split;
 #[path = "emit_c_layout.rs"]
@@ -1009,6 +1011,7 @@ fn inst_c(o: &mut String, f: &LFunc, fr: &emit_gc::Frame, strs: &Strings, i: &LI
         _ => exc::op_expr(f, fr, strs, i).unwrap_or_else(|| expr(f, fr, strs, &i.op)),
     };
     let e = unused_variant(f, strs, i, e);
+    let e = dispatch::expr(f, fr, strs, i, &e).unwrap_or(e);
     let d = fr.v(i.dst);
     let pos = exc::pos(f, i);
     match &i.op {

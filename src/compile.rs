@@ -874,6 +874,8 @@ fn write_split(dir: &std::path::Path, units: &[emit_c::Unit], module_vars: &[hir
     // the access census (acccount.rs): the runtime unit defines its counters' functions too
     defs.push_str(if acccount::on() { " -DTSN2_ACC=1" } else { "" });
     defs.push_str(if acccount::origin_on() { " -DTSN2_ORG=1" } else { "" });
+    // A single observer and exit hook live in the training runtime.
+    if emit_c::dispatch::training() { defs.push_str(" -DTSN2_DP_TRAIN=1"); }
     // checkproofs: the runtime's checks too (rt.o defines what the units' TSN2_VERIFY code calls: tsn2_opt.h, tsn2_stk.h)
     defs.push_str(if opts.check { " -DTSN2_VERIFY=1" } else { "" });
     let defs = defs.as_str();

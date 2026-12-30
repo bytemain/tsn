@@ -2,3 +2,6 @@
 // once, the runtime's state, its registrations. Compile with -DTSN2_MULTI -DTSN2_RT_IMPL; the program's units with -DTSN2_MULTI.
 #include "tsn2.h"
 #include "tsn2_node.h"
+#ifdef TSN2_DP_TRAIN
+#include "tsn2_dispatch.h"
+#endif

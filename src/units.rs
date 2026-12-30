@@ -28,7 +28,7 @@ fn compiler_id() -> &'static str {
 fn cache_dir() -> Option<PathBuf> {
     // Counters need fresh lowering or change emitted code (including fast
     // loops and branch hints). Never read or populate ordinary units here.
-    if super::fncount::on() || super::acccount::on() || super::acccount::guard_on() || super::esccount::on() {
+    if emit_c::dispatch::enabled() || super::fncount::on() || super::acccount::on() || super::acccount::guard_on() || super::esccount::on() {
         return None;
     }
     std::env::var_os("TSN_V2_CACHE").filter(|v| !v.is_empty()).map(PathBuf::from)
@@ -810,6 +810,7 @@ pub fn units(mods: &[hir::Module], roots: &predict::Roots, opts: predict::Opts, 
     let inits = &roots.inits;
     let PreparedMir { funcs, module_vars, mut owner, preds, nothrow, repeated, loop_callees, inlined, layout, resolved } = prepare_mir(mods, roots, opts, hint_files, None)?;
     let none: Vec<FuncPred> = funcs.iter().map(FuncPred::none).collect();
+    emit_c::dispatch::install(&funcs)?;
     let dir = cache_dir();
     let once = |d: hir::DeclId| repeated.as_ref().is_some_and(|r| !r.contains(&d));
     // the static estimate, or the hint (src/heat.rs; TSN_V2_AGO=-heat: static only)

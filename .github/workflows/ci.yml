@@ -87,6 +87,10 @@ jobs:
         if: matrix.target == 'linux-x86_64'
         run: bash tools/test-split-elf.sh
 
+      - name: Compare split dispatch feedback with Node under GC stress
+        if: matrix.target == 'linux-x86_64'
+        run: bash tools/test-split-dispatch.sh
+
       - name: Compare file streams and readline with Node on kqueue
         if: matrix.target == 'darwin-aarch64'
         timeout-minutes: 12
