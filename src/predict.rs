@@ -5894,6 +5894,10 @@ fn int_where_it_pays(f: &mir::Func, reps: &mut [Rep]) {
                 }
                 let ops: Vec<ValId> = match &i.op {
                     Op::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul, x, y) => vec![*x, *y],
+                    // A declared number field may have a check between its load
+                    // and arithmetic. Keep the check and its range fact, but
+                    // don't convert its double back to an integer here.
+                    Op::TypeChk(x, c) if c.kind == super::types::Kind::Field && !c.mode.debug() => vec![*x],
                     Op::Unary(UnOp::Inc | UnOp::Dec | UnOp::Neg | UnOp::Plus | UnOp::ToNumeric, x) | Op::ToNum(x) => vec![*x],
                     _ => continue,
                 };
@@ -7753,6 +7757,37 @@ mod tests {
         assert!(!Range::exact(0.5).int);
         assert_eq!(Range::new(3.0, 5.0).snap(), Range::new(1.0, I32_MAX));
     }
+    #[test]
+    fn field_checks_keep_double_loads_in_double_arithmetic() {
+        use crate::types::{Kind, Mode, TChk};
+        for (kind, mode, expected) in [
+            (Kind::Field, Mode::On, [Rep::F64, Rep::F64]),
+            (Kind::Field, Mode::Debug, [Rep::I32, Rep::I64]),
+            (Kind::Assume, Mode::On, [Rep::I32, Rep::I64]),
+        ] {
+            let check = TChk {
+                tf: P_NUM, kind, mode, known: false, off: 0, at: String::new(),
+                desc: String::new(), exp: String::new(), field: Some((1, "n".into())),
+            };
+            let ops = [
+                Op::Param(0), Op::GetProp(0, "n".into()), Op::TypeChk(1, Box::new(check)),
+                Op::Const(Const::Num(7.0)), Op::Bin(BinOp::Mul, 2, 3), Op::Bin(BinOp::BitXor, 4, 3),
+            ];
+            let tys = ops.iter().map(mir::op_ty).collect();
+            let insts = ops.into_iter().enumerate().map(|(i, op)| mir::Inst {
+                dst: i as u32, op, hint: crate::hir::HTy::Other, exc: mir::Exc::None, src: u32::MAX,
+            }).collect();
+            let f = mir::Func {
+                id: DeclId(2), name: "test".into(), kind: FnKind::Normal, nparams: 1, tys, is_init: false,
+                blocks: vec![mir::Block { params: vec![], insts, term: Term::Return(5) }], rest: false,
+                length: 1, inst_hint: 0, ncaptures: 0, gk: crate::hir::GenKind::None, locs: vec![],
+            };
+            let mut reps = [Rep::V, Rep::I32, Rep::I32, Rep::I32, Rep::I64, Rep::I32];
+            int_where_it_pays(&f, &mut reps);
+            assert_eq!(reps, [Rep::V, Rep::F64, expected[0], Rep::I32, expected[1], Rep::I32]);
+        }
+    }
+
     #[test]
     fn opts() {
         assert_eq!(Opts::parse("").unwrap(), Opts::ALL);
