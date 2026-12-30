@@ -30,6 +30,9 @@ pub mod consts;
 pub mod statics;
 #[path = "emit_c_fast.rs"]
 pub mod fast;
+#[path = "emit_c_fields.rs"]
+mod fields;
+pub(crate) use fields::group_fields_on;
 #[path = "emit_c_switch.rs"]
 mod switch;
 #[path = "emit_c_srcpos.rs"]
@@ -881,6 +884,9 @@ fn func_text(o: &mut String, f: &LFunc, strs: &Strings) {
     let fast = m.is_none() && !super::acccount::on() && !super::acccount::guard_on() && !super::esccount::on();
     let fl = if fast { fast::plan(f, &fr, strs, &sw) } else { Default::default() };
     let pairs = if fast { fl.str_pairs(f, &fr, &cold) } else { Default::default() };
+    let fields = if fast && group_fields_on() && !dispatch::enabled() {
+        fields::plan(f, &fr, strs, &cold, &fl, &sw)
+    } else { Default::default() };
     o.push_str(&fl.decls);
     o.push_str(&fl.entry);
     let mut copy_uses = None;
@@ -891,6 +897,9 @@ fn func_text(o: &mut String, f: &LFunc, strs: &Strings) {
         for (j, i) in b.insts.iter().enumerate() {
             // Fast loops already specialize these reads. Avoid growing their slow path.
             let fallback = fl.side(o, bi, j);
+            if let Some(copy) = fields.before.get(&i.dst) {
+                o.push_str(copy);
+            }
             if let Some(guard) = pairs.before.get(&i.dst) {
                 o.push_str(guard);
             }
@@ -921,6 +930,9 @@ fn func_text(o: &mut String, f: &LFunc, strs: &Strings) {
             o.push_str(&super::esccount::after(f, i, &|v| fr.v(v).to_string()));
             if pairs.after.contains(&i.dst) {
                 let _ = writeln!(o, "sp{}:;", i.dst);
+            }
+            if fields.after.contains(&i.dst) {
+                let _ = writeln!(o, "gf_done{}:;", i.dst);
             }
             if copied == Some(i.dst) {
                 let _ = writeln!(o, "tc{}:;", i.dst);

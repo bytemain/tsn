@@ -62,6 +62,34 @@ callbacks, reassigned callback parameters and sites with more than four
 candidate targets. For selection tests, run
 `python3 tools/fv/check_loop_callbacks.py "$(command -v tsn)"`.
 
+### Numeric reductions and field reads
+
+The C backend can keep a numeric accumulator in a local variable while it
+traverses an array. This requires a simple update that ends in a signed
+32-bit conversion, with no intervening calls or other stores. When an item
+fails a check, the generated code writes back completed updates and resumes
+the ordinary loop at that item. If no update ran, the original field stays
+untouched, including its sign for zero.
+
+The backend can also share an object layout check across several numeric
+reads. It checks each value when the original control flow reaches the read.
+An accessor or a change to a nonnumeric value falls back to ordinary reads.
+
+Both optimizations run by default without a training pass. For comparison,
+use the split build functions above in a fresh directory.
+
+```bash
+TSN_V2_GROUP_FIELDS=0 TSN_V2_REDUCE=0 emit_split build/no-field-opts
+build_split build/no-field-opts
+bench/frame-dispatch/check.sh ./build/plain/prog ./build/no-field-opts/prog
+```
+
+Set just `TSN_V2_GROUP_FIELDS=0` to disable grouped reads, or just
+`TSN_V2_REDUCE=0` to disable local accumulation. `TSN_V2_REDUCE=double`
+keeps the accumulator local but uses double arithmetic followed by the
+original conversion on each update. The default integer version requires
+exact arithmetic before the conversion and checks the operands at runtime.
+
 ### Additional tuning controls
 
 One control supplies [AGO hints](../../docs/ago-v2.md) for the callbacks

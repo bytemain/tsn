@@ -20,6 +20,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 #[path = "emit_c_fast_bits.rs"]
 mod bits;
+#[path = "emit_c_reduce.rs"]
+mod reduce;
 
 /// gcc allocates registers per loop: a double that lives across the calls of a loop's ordinary copy otherwise stays in memory in
 /// the fast copy too (no xmm register survives a call), a store and a load per turn (bench/alloc: 329 ms against 256). In the C
@@ -463,7 +465,7 @@ struct Loop<'a> {
 const MAX_INSTS: usize = 1200;
 
 /// The loops worth a fast copy: innermost natural loops with an array / slot fast path on a way round the loop.
-fn find<'a>(f: &'a LFunc, strs: &Strings) -> Vec<Loop<'a>> {
+fn find_and_reduce<'a>(f: &'a LFunc, strs: &Strings, fr: &emit_gc::Frame, sw: &switch::Switches, plan: &mut Plan) -> Vec<Loop<'a>> {
     let n = f.blocks.len();
     let mut preds: Vec<Vec<u32>> = vec![Vec::new(); n];
     let mut exc_target = vec![false; n];
@@ -574,7 +576,21 @@ fn find<'a>(f: &'a LFunc, strs: &Strings) -> Vec<Loop<'a>> {
     let headers: FxHashSet<u32> = bodies.keys().copied().collect();
     let inner = |h: &u32, body: &FxHashSet<u32>| !headers.iter().any(|x| x != h && body.contains(x));
     let can = |h: &u32| !exc_target[*h as usize] && *h != 0;
-    let mut loops: Vec<Loop> = bodies.iter().filter(|(h, body)| inner(h, body) && can(h)).filter_map(|(h, body)| Loop::new(f, *h, body, &headers, strs)).collect();
+    let mut loops = Vec::new();
+    let reduce_mode = reduction_mode();
+    for (&h, body) in &bodies {
+        if !inner(&h, body) || !can(&h) {
+            continue;
+        }
+        if reduce_mode != 0 && let Some((text, latch)) = reduce::emit(f, fr, strs, sw, h, body, reduce_mode) {
+            plan.headers.insert(h);
+            plan.text.push_str(&text);
+            // After a miss let the ordinary loop finish this traversal.
+            plan.last.insert(latch, format!("goto b{h}; "));
+        } else if let Some(l) = Loop::new(f, h, body, &headers, strs) {
+            loops.push(l);
+        }
+    }
     // Build nests from the inside out. A middle loop may keep an array in locals
     // that the outer loop replaces each turn. In that case leave the middle loop
     // its own entry, just as for an innermost loop with a tighter index bound.
@@ -582,6 +598,9 @@ fn find<'a>(f: &'a LFunc, strs: &Strings) -> Vec<Loop<'a>> {
     outer.sort_by_key(|(h, body)| (body.len(), std::cmp::Reverse(**h)));
     let mut nests: Vec<Loop> = Vec::new();
     for (h, body) in outer {
+        if plan.headers.iter().any(|t| body.contains(t)) {
+            continue;
+        }
         let mut b = body.clone();
         let Some(all) = Loop::new(f, *h, body, &headers, strs) else { continue };
         for l in loops.iter().chain(&nests).filter(|l| body.contains(&l.h)) {
@@ -1599,13 +1618,21 @@ enum CopyMode {
     Gen,
 }
 
+pub(crate) fn reduction_mode() -> u8 {
+    match std::env::var("TSN_V2_REDUCE").as_deref() {
+        Ok("0") => 0,
+        Ok("double") => 1,
+        _ => 2,
+    }
+}
+
 pub fn plan(f: &LFunc, fr: &emit_gc::Frame, strs: &Strings, sw: &switch::Switches) -> Plan {
     let mut p = Plan::default();
     if std::env::var("TSN_V2_FAST").is_ok_and(|v| v == "0") {
         return p;
     }
-    let mut loops = find(f, strs);
-    p.headers = loops.iter().map(|l| l.h).collect();
+    let mut loops = find_and_reduce(f, strs, fr, sw, &mut p);
+    p.headers.extend(loops.iter().map(|l| l.h));
     for l in &mut loops {
         if l.hoist_fields && l.set.iter().any(|&b| sw.has(b)) {
             l.hoist_fields = false; // only the block edges analyzed by the loop
@@ -3197,6 +3224,10 @@ fn other(f: &LFunc, fr: &emit_gc::Frame, strs: &Strings, i: &LInst, lab: &str, k
 mod tests {
     use super::*;
     use crate::lir::LBlock;
+
+    fn find<'a>(f: &'a LFunc, strs: &Strings) -> Vec<Loop<'a>> {
+        find_and_reduce(f, strs, &emit_gc::frame(f), &switch::Switches::new(f), &mut Plan::default())
+    }
 
     #[test]
     fn tail_snapshot_requires_same_source_on_every_edge() {

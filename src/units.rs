@@ -50,6 +50,8 @@ fn unit_key(f: &mir::Func, p: &FuncPred, nothrow: &Nothrow, heat: u8) -> String 
     // A compiled literal also affects method lookup ordering (lir_mload).
     h.field(&[std::env::var_os("TSN_V2_NO_REGEX_C").is_some() as u8]);
     h.field(format!("{:?}", super::regex_c::wide_mode()).as_bytes());
+    h.field(&[emit_c::group_fields_on() as u8, emit_c::fast::reduction_mode(),
+              std::env::var("TSN_V2_FAST").is_ok_and(|v| v == "0") as u8]);
     h.hex()
 }
 
