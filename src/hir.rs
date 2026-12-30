@@ -36,6 +36,7 @@ mod flow;
 mod ns;
 #[path = "hir_lib.rs"]
 mod lib;
+pub(crate) use lib::ambient_value_decl;
 #[path = "hir_pattern.rs"]
 pub mod pattern;
 #[path = "hir_types.rs"]

@@ -582,10 +582,11 @@ fn mentions_in(sf: P<SourceFile>, name: &str, global: bool) -> bool {
     // self / window / Function, as hir_gwrite.rs's file_names): reading a global through a property or a computed key
     // needs the global object in hand (`const g = globalThis; g.fetch`, `globalThis[k]`).
     let strict = global && !names_global_object(sf);
-    // the file declares the name at its top level (domutils' own `function fetch(tagName, ...)`): its identifiers are that
+    // Only declarations with storage shadow the global. A source `declare const process`
+    // describes the same global as a declaration in a .d.ts file.
     let top = |d: P<Node>| d.parent().is_some_and(|x| x.kind() == Kind::SourceFile);
     let declared = global
-        && sf.as_node().statements().iter().any(|&s| match s.kind() {
+        && sf.as_node().statements().iter().any(|&s| !tsrs_ast::has_ambient_modifier(s) && match s.kind() {
             Kind::FunctionDeclaration | Kind::ClassDeclaration => s.name().is_some_and(|x| x.text() == name),
             Kind::VariableStatement => {
                 let mut f = false;
@@ -597,6 +598,7 @@ fn mentions_in(sf: P<SourceFile>, name: &str, global: bool) -> bool {
     let member_name = |n: P<Node>| {
         n.parent().is_some_and(|p| match p.kind() {
             Kind::PropertyAccessExpression => strict && p.as_property_access_expression().name == n,
+            _ if global && p.name() == Some(n) && crate::hir::ambient_value_decl(p) => true,
             Kind::PropertyAssignment | Kind::PropertySignature | Kind::PropertyDeclaration | Kind::MethodDeclaration | Kind::MethodSignature | Kind::GetAccessor | Kind::SetAccessor => {
                 global && p.name() == Some(n)
             }
@@ -842,7 +844,23 @@ pub fn global_roots(c: &mut tsrs_checker::Checker, lib: &Lib, order: &[P<SourceF
     Ok(roots)
 }
 
-/// The GLOBALS the modules in `order` reference: an identifier of that name resolving to a declaration-file global (the
+/// Mirror HIR's value lookup for shorthand properties. A source `declare`
+/// supplies a type, not storage. Its name alone does not read the global.
+fn global_reference(c: &mut tsrs_checker::Checker, n: P<Node>) -> bool {
+    let sym = match n.parent() {
+        Some(p) if p.kind() == Kind::ShorthandPropertyAssignment && p.name() == Some(n) => c.get_shorthand_assignment_value_symbol(Some(p)),
+        Some(p) if p.name() == Some(n) && crate::hir::ambient_value_decl(p) => return false,
+        _ => c.get_symbol_at_location_exported(n),
+    };
+    // A name with no symbol may be a read through `(globalThis as any).process`.
+    sym.is_none_or(|sym| {
+        sym.declarations().iter().any(|&d| {
+            tsrs_ast::get_source_file_of_node(d).is_some_and(|f| f.is_declaration_file()) || crate::hir::ambient_value_decl(d)
+        })
+    })
+}
+
+/// The GLOBALS the modules in `order` reference: an identifier of that name resolving to a global (the
 /// text scan of `needed` only decides which files the program loads; a mention in a comment or a local of the same name
 /// does not make the module run).
 fn globals_used(c: &mut tsrs_checker::Checker, order: &[P<SourceFile>]) -> Vec<&'static str> {
@@ -850,12 +868,7 @@ fn globals_used(c: &mut tsrs_checker::Checker, order: &[P<SourceFile>]) -> Vec<&
         if n.kind() == Kind::Identifier {
             if let Some(&(g, _, _)) = GLOBALS.iter().find(|x| x.0 == n.text()) {
                 if !used.contains(&g) {
-                    // a declaration-file global, or a name with no symbol: the property of an `any` value
-                    // (`(globalThis as any).process` reads the global object, where the module puts it)
-                    let global = c.get_symbol_at_location_exported(n).is_none_or(|sym| {
-                        sym.declarations().iter().any(|&d| tsrs_ast::get_source_file_of_node(d).is_some_and(|f| f.is_declaration_file()))
-                    });
-                    if global {
+                    if global_reference(c, n) {
                         used.push(g);
                     }
                 }
@@ -909,10 +922,7 @@ pub fn global_reads(c: &mut tsrs_checker::Checker, lib: &Lib, f: P<SourceFile>) 
             if let Some(&(g, _, _)) = GLOBALS.iter().find(|x| x.0 == n.text()) {
                 let seen = out.iter().position(|x| x.0 == g);
                 if seen.is_none_or(|i| init && !out[i].1) {
-                    let global = c.get_symbol_at_location_exported(n).is_none_or(|sym| {
-                        sym.declarations().iter().any(|&d| tsrs_ast::get_source_file_of_node(d).is_some_and(|f| f.is_declaration_file()))
-                    });
-                    if global {
+                    if global_reference(c, n) {
                         match seen {
                             Some(i) => out[i].1 = true,
                             None => out.push((g, init)),

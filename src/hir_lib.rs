@@ -36,7 +36,7 @@ impl<'c> Lower<'c> {
 
 /// A declaration that only describes a value living elsewhere (`declare const X`, `declare function f()`, `declare class C`,
 /// members of `declare global`): reads of it are reads of the global object. `__tsn2_` natives (lib) are not globals.
-pub(super) fn ambient_value_decl(d: P<Node>) -> bool {
+pub(crate) fn ambient_value_decl(d: P<Node>) -> bool {
     use tsrs_ast::ModifierFlags;
     let ambient = d.flags().intersects(tsrs_ast::NodeFlags::Ambient) || tsrs_ast::has_syntactic_modifier(d, ModifierFlags::Ambient);
     if !ambient {
