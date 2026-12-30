@@ -213,6 +213,12 @@ TSN2_FN void tsn2_die_flush(int sig) {
 TSN2_FN bool tsn2_is_die_sig(int sig) { for (int i = 0; i < 4; i++) if (tsn2_die_sigs[i] == sig) return true; return false; }
 #if TSN2_RT_UNIT && !defined(TSN2_EMBED)   // embedded libraries never install process-wide signal handlers
 __attribute__((constructor)) TSN2_FN void tsn2_die_init(void) {
+  // Match Node at startup, including after a spawn resets signal dispositions.
+  // A closed peer must let write return EPIPE even outside the socket helpers.
+  struct sigaction ign = { 0 };
+  ign.sa_handler = SIG_IGN;
+  sigemptyset(&ign.sa_mask);
+  sigaction(SIGPIPE, &ign, NULL);
   for (int i = 0; i < 4; i++) {
     struct sigaction old; if (sigaction(tsn2_die_sigs[i], NULL, &old) == 0 && old.sa_handler == SIG_IGN) continue;   // nohup keeps SIG_IGN
     struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = tsn2_die_flush; sigemptyset(&sa.sa_mask);

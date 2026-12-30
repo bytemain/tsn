@@ -220,3 +220,10 @@ jobs:
           HOME=/tmp/rel-verify/home /tmp/rel-verify/tsn-ci-smoke-*/bin/tsn build -v --release /tmp/hello.ts -o /tmp/rel-verify/hello-c 2> /tmp/rel-verify/build-c.log
           grep -q 'linking (C backend)' /tmp/rel-verify/build-c.log
           test "$(/tmp/rel-verify/hello-c)" = "fib(20) = 6765"
+
+      - name: Check packaged runtime on closed pipes, Unix sockets, TCP and TLS
+        if: runner.os == 'Linux'
+        env:
+          TSN: /tmp/rel-verify/tsn-ci-smoke-${{ matrix.target }}/bin/tsn
+          HOME: /tmp/rel-verify/home
+        run: python3 tools/test-sigpipe.py
