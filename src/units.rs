@@ -588,7 +588,7 @@ fn prepare_mir(mods: &[hir::Module], roots: &predict::Roots, opts: predict::Opts
     if opts.inline && opts.calls {
         let kept = cold_proto_g(&mut preds, &funcs, false, repeated.as_ref(), loop_callees.as_ref(), opts.pic);
         let ids: Vec<hir::DeclId> = funcs.iter().map(|f| f.id).collect();
-        let (f2, done, prov) = super::inline::inline_program(funcs, &preds);
+        let (f2, done, prov) = super::inline::inline_program(funcs, &preds, &calls);
         if std::env::var_os("TSN_V2_ARRCB_DEBUG").is_some() && !kept.is_empty() {
             // a kept site copied into another function by the inliner (its copy there is not expanded: the IC call)
             let mut lost = 0usize;

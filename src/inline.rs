@@ -27,6 +27,8 @@ use rustc_hash::FxHashMap;
 pub(super) mod fold;
 #[path = "inline_spec.rs"]
 mod spec;
+#[path = "inline_visitors.rs"]
+mod visitors;
 pub use spec::{specialize, specialize_with};
 
 /// Largest callee (instructions + blocks, after its own inlining) copied into a caller.
@@ -272,7 +274,10 @@ impl Site {
     }
     /// Is the call inside a loop (cycle) of the caller?
     fn in_loop(&self, caller: &Func) -> bool {
-        let Some(start) = caller.blocks.iter().position(|b| b.insts.iter().any(|i| i.dst == self.dst)) else { return false };
+        Self::in_cycle(caller, self.dst)
+    }
+    fn in_cycle(caller: &Func, dst: ValId) -> bool {
+        let Some(start) = caller.blocks.iter().position(|b| b.insts.iter().any(|i| i.dst == dst)) else { return false };
         let mut seen = vec![false; caller.blocks.len()];
         let mut stack: Vec<usize> = Vec::new();
         let push_succs = |bi: usize, st: &mut Vec<usize>| match &caller.blocks[bi].term {
@@ -492,7 +497,7 @@ impl Prov {
 /// Inline proven small callees everywhere. Returns the new functions (same order and ids), what was inlined where
 /// (one line per call site) and the provenance of the copies. `preds`: the predictions of the program as it was (their
 /// `Direct` call targets).
-pub fn inline_program(funcs: Vec<Func>, preds: &Predictions) -> (Vec<Func>, Vec<String>, Prov) {
+pub fn inline_program(funcs: Vec<Func>, preds: &Predictions, calls: &FxHashMap<DeclId, Vec<DeclId>>) -> (Vec<Func>, Vec<String>, Prov) {
     let n = funcs.len();
     let mut prov = Prov { old_len: funcs.iter().map(|f| f.tys.len() as u32).collect(), map: FxHashMap::default(), changed: vec![false; n] };
     let mut fidx = FxHashMap::default();
@@ -502,7 +507,8 @@ pub fn inline_program(funcs: Vec<Func>, preds: &Predictions) -> (Vec<Func>, Vec<
     // the contract bodies of functions with a generic body too (predict_rcon.rs `generic_contracts`)
     let ctr: FxHashMap<DeclId, &predict::FuncPred> = preds.clones.iter().filter(|c| c.pred.contract.as_ref().is_some_and(|k| k.apply && k.on_fail == predict::contract::OnFail::Generic)).map(|c| (c.orig, &c.pred)).collect();
     let all_sites: Vec<Vec<Site>> = funcs.iter().map(|f| sites_ctr(f, preds.funcs.get(&f.id), ctr.get(&f.id).copied(), &fidx, &funcs)).collect();
-    let edges: Vec<Vec<u32>> = all_sites.iter().map(|ss| ss.iter().map(|s| s.callee).collect()).collect();
+    let mut edges: Vec<Vec<u32>> = all_sites.iter().map(|ss| ss.iter().map(|s| s.callee).collect()).collect();
+    let mut visitors = visitors::Plans::new(&funcs, &fidx, calls, &mut edges);
     let order = predict::sccs(n, &edges);
     let mut scc_of = vec![0usize; n];
     for (k, c) in order.iter().enumerate() {
@@ -534,7 +540,11 @@ pub fn inline_program(funcs: Vec<Func>, preds: &Predictions) -> (Vec<Func>, Vec<
                     if size(&g) + size(callee) > MAX_CALLER {
                         break;
                     }
-                    if inline_site(&mut g, s, callee, fi as u32, &mut prov) {
+                    let versions = visitors.expand(&mut g, fi as u32, s, &funcs, &scc_of, &stats, preds, &mut prov);
+                    if versions != 0 {
+                        done.push(format!("{} into {} ({versions} loop callbacks)", callee.name, g.name));
+                        any = true;
+                    } else if inline_site(&mut g, s, callee, fi as u32, &mut prov) {
                         done.push(format!("{} into {}{}", if callee.name.is_empty() { "<anonymous>" } else { callee.name.as_str() }, g.name, if s.guard.is_some() { " (guarded)" } else { "" }));
                         any = true;
                     }

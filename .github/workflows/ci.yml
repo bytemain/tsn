@@ -87,6 +87,10 @@ jobs:
         if: matrix.target == 'linux-x86_64'
         run: bash tools/test-split-elf.sh
 
+      - name: Check callback guards outside traversal loops
+        if: matrix.target == 'linux-x86_64'
+        run: python3 tools/fv/check_loop_callbacks.py target/release/tsn
+
       - name: Compare split dispatch feedback with Node under GC stress
         if: matrix.target == 'linux-x86_64'
         run: bash tools/test-split-dispatch.sh

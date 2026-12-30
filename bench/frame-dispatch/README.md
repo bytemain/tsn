@@ -35,7 +35,34 @@ timing. These results cover the synthetic traversal only.
 Use the `emit_split` and `build_split` functions in
 [Training a split build](../../docs/guide/cli.md#training-a-split-build).
 Start with the plain build. Skip both training steps. On Linux, you can use
-`cc=gcc` for all three builds or keep Clang for all three.
+the same compiler (GCC or Clang) for all builds.
+
+### Loop callback selection
+
+The plain build can specialize a small traversal called inside a loop when
+the traversal calls an unchanged callback parameter in its own loop. For
+this example, `TSN_V2_STATS=inline` reports `traverse into replay (3 loop callbacks)`.
+The generated code reads the callback table once per pass and checks the
+selected function before entering the traversal. An unexpected value takes
+the original path, which only calls the callback if there is an item to visit.
+No profile or type assertion is required.
+
+To isolate loop specialization, disable it in a separate build. This control
+keeps other optimizations, including the choice of double arithmetic after
+a numeric field check.
+
+```bash
+TSN_V2_LOOP_CALLBACKS=0 emit_split build/no-loop-copies
+build_split build/no-loop-copies
+bench/frame-dispatch/check.sh ./build/plain/prog ./build/no-loop-copies/prog
+```
+
+The compiler limits the number and size of copies. It skips captured
+callbacks, reassigned callback parameters and sites with more than four
+candidate targets. For selection tests, run
+`python3 tools/fv/check_loop_callbacks.py "$(command -v tsn)"`.
+
+### Additional tuning controls
 
 One control supplies [AGO hints](../../docs/ago-v2.md) for the callbacks
 visible in the pass list. The hint file lives outside the benchmark package
