@@ -55,6 +55,10 @@ static double mods_of(NSEvent *e) {
   layer.contentsGravity = kCAGravityTopLeft;
   return layer;
 }
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  push(TSN_EV_APPEARANCE, tsn_win_dark() ? 1 : 0, 0, 0, 0, 0, 0, NULL);
+}
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
@@ -292,12 +296,29 @@ void tsn_win_menus(const char *spec) {
       NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:f[1] action:@selector(menu:) keyEquivalent:f[2]];
       it.target = gDelegate;
       it.tag = f[3].integerValue;
+      if (f.count > 4 && [f[4] isEqualToString:@"1"]) it.state = NSControlStateValueOn;
       // items of the application menu go above Hide / Quit
       if (cur == bar.itemArray.firstObject.submenu) [cur insertItem:it atIndex:cur.numberOfItems - 3];
       else [cur addItem:it];
     }
     NSApp.mainMenu = bar;
   }
+}
+
+bool tsn_win_dark(void) {
+  @autoreleasepool {
+    NSAppearance *a = gView ? gView.effectiveAppearance : (NSApp ? NSApp.effectiveAppearance : nil);
+    if (!a) return false;
+    NSAppearanceName best = [a bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+    return [best isEqualToString:NSAppearanceNameDarkAqua];
+  }
+}
+
+void tsn_win_set_appearance(int mode) {
+  if (!NSApp) return;
+  // nil follows the system; the view reports the change (viewDidChangeEffectiveAppearance)
+  NSApp.appearance = mode == 1 ? [NSAppearance appearanceNamed:NSAppearanceNameAqua]
+                   : mode == 2 ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] : nil;
 }
 
 void tsn_win_move_by(double dx, double dy) {

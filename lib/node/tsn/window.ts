@@ -17,11 +17,13 @@ declare function __tsn2_win_pick(folders: boolean, files: boolean): string;
 declare function __tsn2_win_menus(spec: string): void;
 declare function __tsn2_win_close(): void;
 declare function __tsn2_win_move_by(dx: number, dy: number): void;
+declare function __tsn2_win_dark(): boolean;
+declare function __tsn2_win_set_appearance(mode: number): void;
 declare function __tsn2_win_image(path: string, maxSide: number): ArrayBuffer | undefined;
 declare function __tsn2_io_watch(fd: number, events: number, cb: (events: number) => void): number;
 declare function __tsn2_io_unwatch(h: number): void;
 
-export interface MenuItem { title: string; key?: string; id: number }
+export interface MenuItem { title: string; key?: string; id: number; checked?: boolean }
 export interface Menu { title: string; items: Array<MenuItem | null> }
 
 export type WindowEvent =
@@ -32,6 +34,7 @@ export type WindowEvent =
   | { type: "resize"; width: number; height: number; scale: number }
   | { type: "open"; path: string }
   | { type: "drop"; over: boolean }
+  | { type: "appearance"; dark: boolean }
   | { type: "close" };
 
 const POINTER_KINDS = ["move", "down", "up", "leave"] as const;
@@ -68,12 +71,16 @@ export class Window {
   setTitle(title: string): void { __tsn2_win_set_title(title); }
   /** Move the window by a number of points (dy grows downwards). */
   moveBy(dx: number, dy: number): void { __tsn2_win_move_by(dx, dy); }
+  /** Whether the window is drawn dark: the system's setting, or what setAppearance chose. */
+  get dark(): boolean { return __tsn2_win_dark(); }
+  /** "auto" follows the system. A change arrives as an "appearance" event. */
+  setAppearance(mode: "auto" | "light" | "dark"): void { __tsn2_win_set_appearance(mode === "light" ? 1 : mode === "dark" ? 2 : 0); }
   setCursor(name: string): void { __tsn2_win_set_cursor(CURSORS[name] ?? 0); }
   setMenus(menus: Menu[]): void {
     let spec = "";
     for (const m of menus) {
       spec += m.title + "\n";
-      for (const it of m.items) spec += it ? `\t${it.title}\t${it.key ?? ""}\t${it.id}\n` : "\t\t\t0\n";
+      for (const it of m.items) spec += it ? `\t${it.title}\t${it.key ?? ""}\t${it.id}\t${it.checked ? 1 : 0}\n` : "\t\t\t0\n";
     }
     __tsn2_win_menus(spec);
   }
@@ -98,6 +105,7 @@ export class Window {
       else if (kind === 5) { this.width = v[0]; this.height = v[1]; this.scale = v[2]; e = { type: "resize", width: v[0], height: v[1], scale: v[2] }; }
       else if (kind === 6) e = { type: "open", path: __tsn2_win_event_text() };
       else if (kind === 8) e = { type: "drop", over: v[0] !== 0 };
+      else if (kind === 9) e = { type: "appearance", dark: v[0] !== 0 };
       else e = { type: "close" };
       this.wantFrame = true;
       if (this.onEvent) this.onEvent(e);

@@ -1,5 +1,6 @@
 declare module "tsn:window" {
-  export interface MenuItem { title: string; key?: string; id: number }
+  /** A checked item shows a check mark. */
+  export interface MenuItem { title: string; key?: string; id: number; checked?: boolean }
   export interface Menu { title: string; items: Array<MenuItem | null> }
   /** Positions are in pixels of the content; mods: 1 shift, 2 control, 4 option, 8 command. */
   export type WindowEvent =
@@ -9,7 +10,8 @@ declare module "tsn:window" {
     | { type: "menu"; id: number }
     | { type: "resize"; width: number; height: number; scale: number }
     | { type: "open"; path: string }
-  | { type: "drop"; over: boolean }
+    | { type: "drop"; over: boolean }
+    | { type: "appearance"; dark: boolean }
     | { type: "close" };
   export class Window {
     /** The native layer to hand to tsn:gpu's open(). */
@@ -26,6 +28,10 @@ declare module "tsn:window" {
     /** "default", "pointer", "text", "col-resize", "row-resize". */
     setCursor(name: string): void;
     setMenus(menus: Menu[]): void;
+    /** Whether the window is drawn dark: the system's setting, or what setAppearance chose. */
+    readonly dark: boolean;
+    /** "auto" follows the system. A change arrives as an "appearance" event. */
+    setAppearance(mode: "auto" | "light" | "dark"): void;
     close(): void;
   }
   export function createWindow(init: { width: number; height: number; title?: string; menus?: Menu[] }): Window;

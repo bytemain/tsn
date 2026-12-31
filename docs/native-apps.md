@@ -55,6 +55,10 @@ win.onFrame = (timeMs) => { /* draw */ };
 
 `win.width` / `height` are pixels of the content and `win.scale` the pixels per point; event positions are in pixels.
 
+`win.dark` tells whether the window is drawn dark; it follows the system until `win.setAppearance("light" | "dark" |
+"auto")` says otherwise, and a change arrives as an `appearance` event. A menu item with `checked: true` shows a check
+mark; call `win.setMenus()` again to change it.
+
 `readImage(path, maxSide?)` decodes an image file with the system's decoders to RGBA8 pixels (null when it is not an
 image).
 
