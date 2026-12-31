@@ -129,7 +129,9 @@ static double mods_of(NSEvent *e) {
 - (void)keyDown:(NSEvent *)e {
   // While the program takes text, the input method has the key first: it answers with text (insertText), with text
   // still being composed (setMarkedText), or hands the key back (doCommandBySelector) and it is reported as a key.
-  if (gTextOn && !(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
+  // Command is never theirs; Control only while they are composing (some edit the composition with it).
+  NSEventModifierFlags f = e.modifierFlags;
+  if (gTextOn && !(f & NSEventModifierFlagCommand) && (gMarked || !(f & NSEventModifierFlagControl))) {
     gKeyEvent = e;
     [self interpretKeyEvents:@[ e ]];
     gKeyEvent = nil;
@@ -139,18 +141,25 @@ static double mods_of(NSEvent *e) {
 }
 static NSString *plain(id string) { return [string isKindOfClass:NSAttributedString.class] ? [(NSAttributedString *)string string] : (NSString *)string; }
 - (void)insertText:(id)string replacementRange:(NSRange)range {
+  if (!gTextOn) return;
   NSString *t = plain(string);
+  // Text that takes the place of what was just typed (an accent chosen for a held letter): the program's caret is at
+  // the end of its text, so the characters to replace are taken back first, as Backspace would.
+  if (!gMarked && range.location != NSNotFound) {
+    for (NSUInteger i = 0; i < range.length && i < 8; i++) push(TSN_EV_KEY, 0, 0, 0, 0, 0, 0, "Backspace");
+  }
   gMarked = nil;
   push(TSN_EV_TEXT, 0, 0, 0, 0, 0, 0, t.UTF8String ?: "");
 }
 - (void)setMarkedText:(id)string selectedRange:(NSRange)selected replacementRange:(NSRange)range {
+  if (!gTextOn) return;
   NSString *t = plain(string);
   gMarked = t.length ? [t copy] : nil;
   push(TSN_EV_COMPOSE, selected.location == NSNotFound ? (double)t.length : (double)selected.location, 0, 0, 0, 0, 0, t.UTF8String ?: "");
 }
 // The text being composed is taken as it stands.
 - (void)unmarkText {
-  if (!gMarked) return;
+  if (!gMarked || !gTextOn) return;
   NSString *t = gMarked;
   gMarked = nil;
   push(TSN_EV_TEXT, 0, 0, 0, 0, 0, 0, t.UTF8String ?: "");

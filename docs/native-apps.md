@@ -63,7 +63,8 @@ Text input: call `win.setTextInput({ x, y, width, height })` with the caret's bo
 focus, and `win.setTextInput(null)` when none has. In between, keys pass through the system's input methods (Chinese,
 Japanese, accents, emoji): finished text arrives as a `text` event, text still being composed as `compose` (draw it
 at the caret, underlined; an empty one ends it), and the keys the input method leaves alone (arrows, Enter, Escape,
-Backspace) as `key` as before. Keys held with Command or Control are always `key`.
+Backspace) as `key` as before. Keys held with Command are always `key`, and so are keys held with Control unless a
+composition is under way.
 
 `readImage(path, maxSide?)` decodes an image file with the system's decoders to RGBA8 pixels (null when it is not an
 image).
