@@ -79,6 +79,11 @@ static double mods_of(NSEvent *e) {
 - (void)mouseUp:(NSEvent *)e { [self pointer:2 event:e]; }
 - (void)rightMouseDown:(NSEvent *)e { [self pointer:1 event:e]; }
 - (void)rightMouseUp:(NSEvent *)e { [self pointer:2 event:e]; }
+// The middle button and any further ones: buttonNumber says which.
+- (void)otherMouseDown:(NSEvent *)e { [self pointer:1 event:e]; }
+- (void)otherMouseUp:(NSEvent *)e { [self pointer:2 event:e]; }
+- (void)rightMouseDragged:(NSEvent *)e { [self pointer:0 event:e]; }
+- (void)otherMouseDragged:(NSEvent *)e { [self pointer:0 event:e]; }
 - (void)mouseDragged:(NSEvent *)e { [self pointer:0 event:e]; }
 - (void)mouseMoved:(NSEvent *)e { [self pointer:0 event:e]; }
 - (void)mouseExited:(NSEvent *)e { [self pointer:3 event:e]; }
