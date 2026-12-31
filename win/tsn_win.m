@@ -21,6 +21,12 @@ static int gPipe[2] = { -1, -1 };
 static atomic_bool gTickPending = false, gOpen = false;
 // Ticks left at the fast rate: input keeps it topped up, so an idle window polls slowly and a busy one every 8 ms.
 static atomic_int gBusy = 120;
+// Text input: while the program takes text, keys go through the system's input methods first. gMarked is the text
+// being composed (not yet chosen), gCaret where the program draws its caret (view points), gKeyEvent the key in hand.
+static bool gTextOn = false;
+static NSString *gMarked = nil;
+static NSRect gCaret;
+static NSEvent *gKeyEvent = nil;
 
 static void push(int kind, double a, double b, double c, double d, double e, double f, const char *text) {
   if (gQn == gQcap) { gQcap = gQcap ? gQcap * 2 : 64; gQ = realloc(gQ, gQcap * sizeof(Ev)); }
@@ -34,7 +40,7 @@ static double mods_of(NSEvent *e) {
          ((f & NSEventModifierFlagOption) ? 4 : 0) | ((f & NSEventModifierFlagCommand) ? 8 : 0);
 }
 
-@interface TsnView : NSView <NSDraggingDestination>
+@interface TsnView : NSView <NSDraggingDestination, NSTextInputClient>
 @end
 @implementation TsnView
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -98,7 +104,7 @@ static double mods_of(NSEvent *e) {
   CGFloat unit = e.hasPreciseScrollingDeltas ? s : s * 40;
   push(TSN_EV_WHEEL, q.x * s, q.y * s, -e.scrollingDeltaX * unit, -e.scrollingDeltaY * unit, mods_of(e), 0, NULL);
 }
-- (void)keyDown:(NSEvent *)e {
+- (void)pushKey:(NSEvent *)e {
   const char *name = NULL;
   switch (e.keyCode) {
     case 125: name = "ArrowDown"; break;
@@ -119,6 +125,50 @@ static double mods_of(NSEvent *e) {
   NSString *chars = e.charactersIgnoringModifiers;
   if (!name && chars.length) name = chars.UTF8String;
   if (name) push(TSN_EV_KEY, mods_of(e), e.isARepeat ? 1 : 0, 0, 0, 0, 0, name);
+}
+- (void)keyDown:(NSEvent *)e {
+  // While the program takes text, the input method has the key first: it answers with text (insertText), with text
+  // still being composed (setMarkedText), or hands the key back (doCommandBySelector) and it is reported as a key.
+  if (gTextOn && !(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
+    gKeyEvent = e;
+    [self interpretKeyEvents:@[ e ]];
+    gKeyEvent = nil;
+    return;
+  }
+  [self pushKey:e];
+}
+static NSString *plain(id string) { return [string isKindOfClass:NSAttributedString.class] ? [(NSAttributedString *)string string] : (NSString *)string; }
+- (void)insertText:(id)string replacementRange:(NSRange)range {
+  NSString *t = plain(string);
+  gMarked = nil;
+  push(TSN_EV_TEXT, 0, 0, 0, 0, 0, 0, t.UTF8String ?: "");
+}
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selected replacementRange:(NSRange)range {
+  NSString *t = plain(string);
+  gMarked = t.length ? [t copy] : nil;
+  push(TSN_EV_COMPOSE, selected.location == NSNotFound ? (double)t.length : (double)selected.location, 0, 0, 0, 0, 0, t.UTF8String ?: "");
+}
+// The text being composed is taken as it stands.
+- (void)unmarkText {
+  if (!gMarked) return;
+  NSString *t = gMarked;
+  gMarked = nil;
+  push(TSN_EV_TEXT, 0, 0, 0, 0, 0, 0, t.UTF8String ?: "");
+}
+- (void)doCommandBySelector:(SEL)selector {
+  NSEvent *e = gKeyEvent;
+  gKeyEvent = nil;   // one key is reported once, however many commands it stands for
+  if (e) [self pushKey:e];
+}
+- (BOOL)hasMarkedText { return gMarked != nil; }
+- (NSRange)markedRange { return gMarked ? NSMakeRange(0, gMarked.length) : NSMakeRange(NSNotFound, 0); }
+- (NSRange)selectedRange { return NSMakeRange(NSNotFound, 0); }
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText { return @[]; }
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actual { return nil; }
+- (NSUInteger)characterIndexForPoint:(NSPoint)point { return 0; }
+// Where the list of candidates goes: by the program's caret.
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actual {
+  return [self.window convertRectToScreen:[self convertRect:gCaret toView:nil]];
 }
 // A drag of files over the view: 1 when it enters, 0 when it leaves or ends, so the program can show where a drop lands.
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { push(TSN_EV_DROP, 1, 0, 0, 0, 0, 0, NULL); return NSDragOperationCopy; }
@@ -319,6 +369,22 @@ void tsn_win_set_appearance(int mode) {
   // nil follows the system; the view reports the change (viewDidChangeEffectiveAppearance)
   NSApp.appearance = mode == 1 ? [NSAppearance appearanceNamed:NSAppearanceNameAqua]
                    : mode == 2 ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] : nil;
+}
+
+void tsn_win_text_input(bool on, double x, double y, double w, double h) {
+  if (!gView || !gWindow) return;
+  @autoreleasepool {
+    CGFloat s = gWindow.backingScaleFactor > 0 ? gWindow.backingScaleFactor : 1;
+    gCaret = NSMakeRect(x / s, y / s, w / s, h / s);
+    if (gTextOn && !on && gMarked) {
+      // The program stopped taking text in the middle of a composition: drop it, and tell the program it is gone.
+      gMarked = nil;
+      [gView.inputContext discardMarkedText];
+      push(TSN_EV_COMPOSE, 0, 0, 0, 0, 0, 0, "");
+    }
+    gTextOn = on;
+    if (on) [gView.inputContext invalidateCharacterCoordinates];
+  }
 }
 
 void tsn_win_move_by(double dx, double dy) {

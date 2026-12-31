@@ -12,6 +12,8 @@ declare module "tsn:window" {
     | { type: "open"; path: string }
     | { type: "drop"; over: boolean }
     | { type: "appearance"; dark: boolean }
+    | { type: "text"; text: string }
+    | { type: "compose"; text: string; caret: number }
     | { type: "close" };
   export class Window {
     /** The native layer to hand to tsn:gpu's open(). */
@@ -32,6 +34,13 @@ declare module "tsn:window" {
     readonly dark: boolean;
     /** "auto" follows the system. A change arrives as an "appearance" event. */
     setAppearance(mode: "auto" | "light" | "dark"): void;
+    /**
+     * Where the program takes text now (the caret's box, in pixels), or null when it takes none. While it does, keys
+     * pass through the system's input methods: what they produce arrives as "text", what is still being composed as
+     * "compose" (caret: the place inside it, in UTF-16 units; an empty text ends it), and only the keys they leave
+     * alone as "key".
+     */
+    setTextInput(caret: { x: number; y: number; width: number; height: number } | null): void;
     close(): void;
   }
   export function createWindow(init: { width: number; height: number; title?: string; menus?: Menu[] }): Window;

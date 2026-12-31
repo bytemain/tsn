@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { TSN_EV_NONE = 0, TSN_EV_POINTER = 1, TSN_EV_WHEEL = 2, TSN_EV_KEY = 3, TSN_EV_MENU = 4, TSN_EV_RESIZE = 5, TSN_EV_OPEN = 6, TSN_EV_CLOSE = 7, TSN_EV_DROP = 8, TSN_EV_APPEARANCE = 9 };
+enum { TSN_EV_NONE = 0, TSN_EV_POINTER = 1, TSN_EV_WHEEL = 2, TSN_EV_KEY = 3, TSN_EV_MENU = 4, TSN_EV_RESIZE = 5, TSN_EV_OPEN = 6, TSN_EV_CLOSE = 7, TSN_EV_DROP = 8, TSN_EV_APPEARANCE = 9, TSN_EV_TEXT = 10, TSN_EV_COMPOSE = 11 };
 
 /** Open the window. Returns its CAMetalLayer (NULL on failure). */
 void *tsn_win_open(double width, double height, const char *title);
@@ -31,6 +31,10 @@ void tsn_win_move_by(double dx, double dy);
 bool tsn_win_dark(void);
 /** 0 follows the system, 1 light, 2 dark. A change is reported as a TSN_EV_APPEARANCE event (v[0]: 1 when dark). */
 void tsn_win_set_appearance(int mode);
+/** Whether the program takes text now, and the caret's box in pixels of the content. While it does, keys pass through
+    the system's input methods: text comes as TSN_EV_TEXT, text still being composed as TSN_EV_COMPOSE (v[0]: the caret
+    inside it, in UTF-16 units; an empty string ends the composition), and keys they do not use as TSN_EV_KEY. */
+void tsn_win_text_input(bool on, double x, double y, double w, double h);
 void tsn_win_close(void);
 /** Decode an image file (PNG, JPEG, GIF, WebP, HEIC, ...) to premultiplied RGBA8 rows, top first, scaled down so
     neither side exceeds maxSide; the caller frees. NULL when the file is not an image the system can read. */

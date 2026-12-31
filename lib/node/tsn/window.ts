@@ -19,6 +19,7 @@ declare function __tsn2_win_close(): void;
 declare function __tsn2_win_move_by(dx: number, dy: number): void;
 declare function __tsn2_win_dark(): boolean;
 declare function __tsn2_win_set_appearance(mode: number): void;
+declare function __tsn2_win_text_input(on: boolean, x: number, y: number, w: number, h: number): void;
 declare function __tsn2_win_image(path: string, maxSide: number): ArrayBuffer | undefined;
 declare function __tsn2_io_watch(fd: number, events: number, cb: (events: number) => void): number;
 declare function __tsn2_io_unwatch(h: number): void;
@@ -35,6 +36,8 @@ export type WindowEvent =
   | { type: "open"; path: string }
   | { type: "drop"; over: boolean }
   | { type: "appearance"; dark: boolean }
+  | { type: "text"; text: string }
+  | { type: "compose"; text: string; caret: number }
   | { type: "close" };
 
 const POINTER_KINDS = ["move", "down", "up", "leave"] as const;
@@ -75,6 +78,15 @@ export class Window {
   get dark(): boolean { return __tsn2_win_dark(); }
   /** "auto" follows the system. A change arrives as an "appearance" event. */
   setAppearance(mode: "auto" | "light" | "dark"): void { __tsn2_win_set_appearance(mode === "light" ? 1 : mode === "dark" ? 2 : 0); }
+  /**
+   * Say where the program takes text now (the caret's box, in pixels), or null when it takes none. While it does, keys
+   * pass through the system's input methods: what they produce arrives as "text", what is still being composed as
+   * "compose" (an empty text ends it), and only the keys they leave alone as "key".
+   */
+  setTextInput(caret: { x: number; y: number; width: number; height: number } | null): void {
+    if (caret) __tsn2_win_text_input(true, caret.x, caret.y, caret.width, caret.height);
+    else __tsn2_win_text_input(false, 0, 0, 0, 0);
+  }
   setCursor(name: string): void { __tsn2_win_set_cursor(CURSORS[name] ?? 0); }
   setMenus(menus: Menu[]): void {
     let spec = "";
@@ -106,6 +118,8 @@ export class Window {
       else if (kind === 6) e = { type: "open", path: __tsn2_win_event_text() };
       else if (kind === 8) e = { type: "drop", over: v[0] !== 0 };
       else if (kind === 9) e = { type: "appearance", dark: v[0] !== 0 };
+      else if (kind === 10) e = { type: "text", text: __tsn2_win_event_text() };
+      else if (kind === 11) e = { type: "compose", text: __tsn2_win_event_text(), caret: v[0] };
       else e = { type: "close" };
       this.wantFrame = true;
       if (this.onEvent) this.onEvent(e);

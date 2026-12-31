@@ -59,6 +59,12 @@ win.onFrame = (timeMs) => { /* draw */ };
 "auto")` says otherwise, and a change arrives as an `appearance` event. A menu item with `checked: true` shows a check
 mark; call `win.setMenus()` again to change it.
 
+Text input: call `win.setTextInput({ x, y, width, height })` with the caret's box while a field of yours has the
+focus, and `win.setTextInput(null)` when none has. In between, keys pass through the system's input methods (Chinese,
+Japanese, accents, emoji): finished text arrives as a `text` event, text still being composed as `compose` (draw it
+at the caret, underlined; an empty one ends it), and the keys the input method leaves alone (arrows, Enter, Escape,
+Backspace) as `key` as before. Keys held with Command or Control are always `key`.
+
 `readImage(path, maxSide?)` decodes an image file with the system's decoders to RGBA8 pixels (null when it is not an
 image).
 
@@ -67,7 +73,7 @@ A frame is requested after every event; call `win.requestFrame()` to ask for ano
 inside the system's event handling. Without an `onEvent` handler, closing the window ends the program.
 
 Known gaps: the content is not redrawn while the window's edge is being dragged (only when the drag ends); one window
-per program; no text input (IME) events.
+per program.
 
 ## `tsn:text`
 
