@@ -29,6 +29,7 @@ export type WindowEvent =
   | { type: "menu"; id: number }
   | { type: "resize"; width: number; height: number; scale: number }
   | { type: "open"; path: string }
+  | { type: "drop"; over: boolean }
   | { type: "close" };
 
 const POINTER_KINDS = ["move", "down", "up", "leave"] as const;
@@ -92,6 +93,7 @@ export class Window {
       else if (kind === 4) e = { type: "menu", id: v[0] };
       else if (kind === 5) { this.width = v[0]; this.height = v[1]; this.scale = v[2]; e = { type: "resize", width: v[0], height: v[1], scale: v[2] }; }
       else if (kind === 6) e = { type: "open", path: __tsn2_win_event_text() };
+      else if (kind === 8) e = { type: "drop", over: v[0] !== 0 };
       else e = { type: "close" };
       this.wantFrame = true;
       if (this.onEvent) this.onEvent(e);

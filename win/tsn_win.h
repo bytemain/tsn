@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { TSN_EV_NONE = 0, TSN_EV_POINTER = 1, TSN_EV_WHEEL = 2, TSN_EV_KEY = 3, TSN_EV_MENU = 4, TSN_EV_RESIZE = 5, TSN_EV_OPEN = 6, TSN_EV_CLOSE = 7 };
+enum { TSN_EV_NONE = 0, TSN_EV_POINTER = 1, TSN_EV_WHEEL = 2, TSN_EV_KEY = 3, TSN_EV_MENU = 4, TSN_EV_RESIZE = 5, TSN_EV_OPEN = 6, TSN_EV_CLOSE = 7, TSN_EV_DROP = 8 };
 
 /** Open the window. Returns its CAMetalLayer (NULL on failure). */
 void *tsn_win_open(double width, double height, const char *title);

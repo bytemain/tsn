@@ -9,6 +9,7 @@ declare module "tsn:window" {
     | { type: "menu"; id: number }
     | { type: "resize"; width: number; height: number; scale: number }
     | { type: "open"; path: string }
+  | { type: "drop"; over: boolean }
     | { type: "close" };
   export class Window {
     /** The native layer to hand to tsn:gpu's open(). */

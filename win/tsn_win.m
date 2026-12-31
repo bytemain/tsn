@@ -110,7 +110,10 @@ static double mods_of(NSEvent *e) {
   if (!name && chars.length) name = chars.UTF8String;
   if (name) push(TSN_EV_KEY, mods_of(e), e.isARepeat ? 1 : 0, 0, 0, 0, 0, name);
 }
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { return NSDragOperationCopy; }
+// A drag of files over the view: 1 when it enters, 0 when it leaves or ends, so the program can show where a drop lands.
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { push(TSN_EV_DROP, 1, 0, 0, 0, 0, 0, NULL); return NSDragOperationCopy; }
+- (void)draggingExited:(id<NSDraggingInfo>)sender { push(TSN_EV_DROP, 0, 0, 0, 0, 0, 0, NULL); }
+- (void)draggingEnded:(id<NSDraggingInfo>)sender { push(TSN_EV_DROP, 0, 0, 0, 0, 0, 0, NULL); }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
   NSArray<NSURL *> *urls = [sender.draggingPasteboard readObjectsForClasses:@[ NSURL.class ]
                                                                     options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];

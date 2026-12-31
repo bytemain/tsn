@@ -49,7 +49,7 @@ const win = createWindow({ width: 1180, height: 760, title: "App", menus: [
   { title: "App", items: [] },
   { title: "File", items: [{ title: "Open…", key: "o", id: 1 }] },
 ] });
-win.onEvent = (e) => { /* pointer, wheel, key, menu, resize, open (dropped or opened path), close */ };
+win.onEvent = (e) => { /* pointer, wheel, key, menu, resize, drop (files dragged over or away), open (dropped or opened path), close */ };
 win.onFrame = (timeMs) => { /* draw */ };
 ```
 
