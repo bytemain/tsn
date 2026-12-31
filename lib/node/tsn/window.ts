@@ -16,6 +16,7 @@ declare function __tsn2_win_copy(text: string): void;
 declare function __tsn2_win_pick(folders: boolean, files: boolean): string;
 declare function __tsn2_win_menus(spec: string): void;
 declare function __tsn2_win_close(): void;
+declare function __tsn2_win_image(path: string, maxSide: number): ArrayBuffer | undefined;
 declare function __tsn2_io_watch(fd: number, events: number, cb: (events: number) => void): number;
 declare function __tsn2_io_unwatch(h: number): void;
 
@@ -124,4 +125,18 @@ export function copyText(text: string): void { __tsn2_win_copy(text); }
 export function pickPath(what: { folders?: boolean; files?: boolean } = {}): string | null {
   const p = __tsn2_win_pick(what.folders ?? true, what.files ?? true);
   return p === "" ? null : p;
+}
+
+export interface Image { width: number; height: number; pixels: Uint8Array }
+
+/**
+ * Decode an image file with the system's decoders (PNG, JPEG, GIF, WebP, HEIC, ...): premultiplied RGBA8, rows top
+ * first, scaled down so neither side exceeds maxSide. Null when the file is not an image the system can read.
+ */
+export function readImage(path: string, maxSide = 4096): Image | null {
+  const ab = __tsn2_win_image(path, maxSide);
+  if (!ab) return null;
+  const dv = new DataView(ab);
+  const width = dv.getUint32(0, true), height = dv.getUint32(4, true);
+  return { width, height, pixels: new Uint8Array(ab, 8, width * height * 4) };
 }

@@ -3,6 +3,7 @@
 // the views only append flat records to a queue the script then drains. No script code ever runs from inside AppKit.
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -370,6 +371,40 @@ uint8_t *tsn_text_glyph(int i, uint32_t cp, double *advance, int *width, int *he
     }
     CFRelease(line);
     *width = w; *height = h;
+    return rgba;
+  }
+}
+
+// ---- images -----------------------------------------------------------------------------------------------------
+
+uint8_t *tsn_win_image(const char *path, int maxSide, int *width, int *height) {
+  @autoreleasepool {
+    *width = *height = 0;
+    if (!path || maxSide < 1) return NULL;
+    NSURL *url = [NSURL fileURLWithPath:@(path)];
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!src) return NULL;
+    // The thumbnail path decodes straight to the wanted size and applies the orientation stored in the file.
+    NSDictionary *opts = @{
+      (id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+      (id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+      (id)kCGImageSourceThumbnailMaxPixelSize : @(maxSide),
+    };
+    CGImageRef img = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opts);
+    CFRelease(src);
+    if (!img) return NULL;
+    size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+    if (w < 1 || h < 1) { CGImageRelease(img); return NULL; }
+    uint8_t *rgba = calloc(w * h, 4);
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = rgba ? CGBitmapContextCreate(rgba, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : NULL;
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(rgba); CGImageRelease(img); return NULL; }
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+    CGContextRelease(ctx);
+    CGImageRelease(img);
+    *width = (int)w;
+    *height = (int)h;
     return rgba;
   }
 }

@@ -28,5 +28,8 @@ declare module "tsn:window" {
   }
   export function createWindow(init: { width: number; height: number; title?: string; menus?: Menu[] }): Window;
   export function copyText(text: string): void;
+  export interface Image { width: number; height: number; pixels: Uint8Array }
+  /** Decode an image file with the system's decoders: premultiplied RGBA8, rows top first, no side above maxSide (default 4096). Null when it is not a readable image. */
+  export function readImage(path: string, maxSide?: number): Image | null;
   export function pickPath(what?: { folders?: boolean; files?: boolean }): string | null;
 }

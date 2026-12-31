@@ -15,6 +15,7 @@ extern void tsn_win_copy(const char *text);
 extern char *tsn_win_pick(bool folders, bool files);
 extern void tsn_win_menus(const char *spec);
 extern void tsn_win_close(void);
+extern uint8_t *tsn_win_image(const char *path, int maxSide, int *width, int *height);
 extern bool tsn_text_font(int font, int kind, double px);
 extern double tsn_text_metric(int font, int which);
 extern uint8_t *tsn_text_glyph(int font, uint32_t codepoint, double *advance, int *width, int *height);
@@ -55,6 +56,22 @@ TSN2_FN TsnV __tsn2_win_pick(TsnV folders, TsnV files) {
 }
 TSN2_FN TsnV __tsn2_win_menus(TsnV s) { char *t = tsn2_node_cstr(s); tsn_win_menus(t); free(t); return TSN2_UNDEF; }
 TSN2_FN TsnV __tsn2_win_close(void) { tsn_win_close(); return TSN2_UNDEF; }
+// an image file: an ArrayBuffer of an 8-byte header (u32 width, u32 height) and width * height RGBA8 pixels
+TSN2_FN TsnV __tsn2_win_image(TsnV path, TsnV maxSide) {
+  char *p = tsn2_node_cstr(path);
+  int w = 0, h = 0;
+  uint8_t *px = tsn_win_image(p, tsn2_node_int(maxSide), &w, &h);
+  free(p);
+  if (!px) return TSN2_UNDEF;
+  size_t n = (size_t)w * (size_t)h * 4;
+  TsnV ab = tsn2_abuf_new(NULL, n + 8);
+  if (tsn2_is_abuf(ab)) {
+    uint8_t *q = tsn2_abuf(ab)->p; uint32_t uw = (uint32_t)w, uh = (uint32_t)h;
+    memcpy(q, &uw, 4); memcpy(q + 4, &uh, 4); memcpy(q + 8, px, n);
+  }
+  free(px);
+  return ab;
+}
 
 TSN2_FN TsnV __tsn2_text_font(TsnV font, TsnV kind, TsnV px) { return tsn2_bool(tsn_text_font(tsn2_node_int(font), tsn2_node_int(kind), tsn2_tonum(px))); }
 TSN2_FN TsnV __tsn2_text_metric(TsnV font, TsnV which) { return tsn2_num(tsn_text_metric(tsn2_node_int(font), tsn2_node_int(which))); }

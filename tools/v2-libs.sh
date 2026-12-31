@@ -71,7 +71,7 @@ fi
 if grep -qE '^// tsn2-link: win$' "$1"; then
   L=$TSN/win/target/$R/libtsn_win.a
   [[ -f $L ]] || { echo "tsn: missing $L (win/build.sh)" >&2; exit 1; }
-  A+=("$L" -framework Cocoa -framework QuartzCore -framework CoreText -framework CoreGraphics -lobjc)
+  A+=("$L" -framework Cocoa -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -lobjc)
 fi
 #   Error.stack (rt/tsn2_stack.h): every program gets gcc's line tables (-g1: no type or variable information; the
 #   runtime maps return addresses to source positions through them). TSN_V2_STACKS=full at build time

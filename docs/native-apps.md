@@ -54,6 +54,10 @@ win.onFrame = (timeMs) => { /* draw */ };
 ```
 
 `win.width` / `height` are pixels of the content and `win.scale` the pixels per point; event positions are in pixels.
+
+`readImage(path, maxSide?)` decodes an image file with the system's decoders to RGBA8 pixels (null when it is not an
+image).
+
 A frame is requested after every event; call `win.requestFrame()` to ask for another (an animation asks again from
 `onFrame`). tsn's event loop stays in charge, so timers, promises and I/O work as usual; no script code runs from
 inside the system's event handling. Without an `onEvent` handler, closing the window ends the program.
