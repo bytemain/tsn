@@ -25,6 +25,8 @@ void tsn_win_copy(const char *text);
 char *tsn_win_pick(bool folders, bool files);
 /** Menus: lines of "title" (a menu) and "\ttitle\tkey\tid" (an item; an empty title is a separator). */
 void tsn_win_menus(const char *spec);
+/** Move the window by a number of points (dy grows downwards). */
+void tsn_win_move_by(double dx, double dy);
 void tsn_win_close(void);
 /** Decode an image file (PNG, JPEG, GIF, WebP, HEIC, ...) to premultiplied RGBA8 rows, top first, scaled down so
     neither side exceeds maxSide; the caller frees. NULL when the file is not an image the system can read. */

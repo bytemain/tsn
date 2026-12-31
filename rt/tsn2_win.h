@@ -15,6 +15,7 @@ extern void tsn_win_copy(const char *text);
 extern char *tsn_win_pick(bool folders, bool files);
 extern void tsn_win_menus(const char *spec);
 extern void tsn_win_close(void);
+extern void tsn_win_move_by(double dx, double dy);
 extern uint8_t *tsn_win_image(const char *path, int maxSide, int *width, int *height);
 extern bool tsn_text_font(int font, int kind, double px);
 extern double tsn_text_metric(int font, int which);
@@ -56,6 +57,7 @@ TSN2_FN TsnV __tsn2_win_pick(TsnV folders, TsnV files) {
 }
 TSN2_FN TsnV __tsn2_win_menus(TsnV s) { char *t = tsn2_node_cstr(s); tsn_win_menus(t); free(t); return TSN2_UNDEF; }
 TSN2_FN TsnV __tsn2_win_close(void) { tsn_win_close(); return TSN2_UNDEF; }
+TSN2_FN TsnV __tsn2_win_move_by(TsnV dx, TsnV dy) { tsn_win_move_by(tsn2_tonum(dx), tsn2_tonum(dy)); return TSN2_UNDEF; }
 // an image file: an ArrayBuffer of an 8-byte header (u32 width, u32 height) and width * height RGBA8 pixels
 TSN2_FN TsnV __tsn2_win_image(TsnV path, TsnV maxSide) {
   char *p = tsn2_node_cstr(path);

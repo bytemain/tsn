@@ -295,6 +295,13 @@ void tsn_win_menus(const char *spec) {
   }
 }
 
+void tsn_win_move_by(double dx, double dy) {
+  if (!gWindow) return;
+  NSRect f = gWindow.frame;
+  // dy counts down the screen, like the content's own coordinates
+  [gWindow setFrameOrigin:NSMakePoint(f.origin.x + dx, f.origin.y - dy)];
+}
+
 void tsn_win_close(void) {
   atomic_store(&gOpen, false);
   if (gWindow) { [gWindow orderOut:nil]; gWindow = nil; gView = nil; }

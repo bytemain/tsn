@@ -16,6 +16,7 @@ declare function __tsn2_win_copy(text: string): void;
 declare function __tsn2_win_pick(folders: boolean, files: boolean): string;
 declare function __tsn2_win_menus(spec: string): void;
 declare function __tsn2_win_close(): void;
+declare function __tsn2_win_move_by(dx: number, dy: number): void;
 declare function __tsn2_win_image(path: string, maxSide: number): ArrayBuffer | undefined;
 declare function __tsn2_io_watch(fd: number, events: number, cb: (events: number) => void): number;
 declare function __tsn2_io_unwatch(h: number): void;
@@ -65,6 +66,8 @@ export class Window {
   /** Ask for onFrame on the next tick. */
   requestFrame(): void { this.wantFrame = true; }
   setTitle(title: string): void { __tsn2_win_set_title(title); }
+  /** Move the window by a number of points (dy grows downwards). */
+  moveBy(dx: number, dy: number): void { __tsn2_win_move_by(dx, dy); }
   setCursor(name: string): void { __tsn2_win_set_cursor(CURSORS[name] ?? 0); }
   setMenus(menus: Menu[]): void {
     let spec = "";

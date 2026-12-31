@@ -21,6 +21,8 @@ declare module "tsn:window" {
     onFrame: ((timeMs: number) => void) | null;
     requestFrame(): void;
     setTitle(title: string): void;
+    /** Move the window by a number of points (dy grows downwards). */
+    moveBy(dx: number, dy: number): void;
     /** "default", "pointer", "text", "col-resize", "row-resize". */
     setCursor(name: string): void;
     setMenus(menus: Menu[]): void;
