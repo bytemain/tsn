@@ -83,7 +83,7 @@ Glyphs from the system's fonts, one at a time, for programs that lay out and dra
 ```ts
 import { setFont, rasterize } from "tsn:text";
 
-const m = setFont(0, "mono", 26);          // slot 0..15; kinds: mono, ui, ui-semibold, mono-semibold; size in pixels
+const m = setFont(0, "mono", 26);          // slot 0..15; kinds: mono, ui, ui-semibold, mono-semibold, ui-italic; size in pixels
 const g = rasterize(0, "A".codePointAt(0)!);
 // g.pixels: premultiplied white RGBA8, g.width x g.height, rows top first; the box is m.ascent + m.descent high with
 // m.padding on every side, and the pen is at x = m.padding. Tint the pixels to colour the text.

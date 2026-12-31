@@ -5,8 +5,8 @@ declare function __tsn2_text_font(font: number, kind: number, px: number): boole
 declare function __tsn2_text_metric(font: number, which: number): number;
 declare function __tsn2_text_glyph(font: number, codepoint: number): ArrayBuffer | undefined;
 
-export type FontKind = "mono" | "ui" | "ui-semibold" | "mono-semibold";
-const KINDS: Record<string, number> = { mono: 0, ui: 1, "ui-semibold": 2, "mono-semibold": 3 };
+export type FontKind = "mono" | "ui" | "ui-semibold" | "mono-semibold" | "ui-italic";
+const KINDS: Record<string, number> = { mono: 0, ui: 1, "ui-semibold": 2, "mono-semibold": 3, "ui-italic": 4 };
 
 export interface FontMetrics { ascent: number; descent: number; cell: number; padding: number }
 export interface Glyph { advance: number; width: number; height: number; pixels: Uint8Array }

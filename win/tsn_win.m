@@ -433,6 +433,13 @@ bool tsn_text_font(int i, int kind, double px) {
       case 0: nf = [NSFont monospacedSystemFontOfSize:px weight:NSFontWeightRegular]; break;
       case 1: nf = [NSFont systemFontOfSize:px weight:NSFontWeightRegular]; break;
       case 2: nf = [NSFont systemFontOfSize:px weight:NSFontWeightSemibold]; break;
+      case 4: {
+        // The system font slanted; upright when it has no such face.
+        NSFont *base = [NSFont systemFontOfSize:px weight:NSFontWeightRegular];
+        NSFontDescriptor *slanted = [base.fontDescriptor fontDescriptorWithSymbolicTraits:NSFontDescriptorTraitItalic];
+        nf = [NSFont fontWithDescriptor:slanted size:px] ?: base;
+        break;
+      }
       default: nf = [NSFont monospacedSystemFontOfSize:px weight:NSFontWeightSemibold]; break;
     }
     if (gFonts[i].font) CFRelease(gFonts[i].font);
